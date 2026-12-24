@@ -5,8 +5,11 @@ import android.content.res.Resources
 import com.uuapi.walletcanvas.core.discovery.ArtworkKeys
 import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.SeenEntry
+import com.uuapi.walletcanvas.core.model.SkinRule
 import com.uuapi.walletcanvas.core.root.RootShell
 import com.uuapi.walletcanvas.core.state.BridgeStore
+import java.time.LocalDate
+import java.util.Calendar
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -44,15 +47,8 @@ class ArtworkResponder(private val bridge: BridgeStore) {
             return counted("file://$special".takeIf { bridge.existsAbsolute(special) }, artUrl)
         }
 
-        // F3: scenario rule — night mode switches every card to the configured theme.
-        val darkRule = config.rules.firstOrNull { it.trigger == "dark_mode" && it.enabled }
-        if (darkRule != null && isNightMode()) {
-            val theme = config.designs[darkRule.theme]
-            if (theme != null) {
-                val hash = ArtworkKeys.artworkHash(darkRule.theme, theme.updatedAt, null, theme.accentFromCard)
-                bridge.artworkFileUri(hash)?.let { return counted(it, artUrl) }
-            }
-        }
+        // F3: scenario rules — dark mode, scheduled window, daily rotation.
+        resolveRuleTheme(config)?.let { return counted(it, artUrl) }
 
         val card = config.cards[key] ?: config.cards[rawKey]
         val designId = when {
@@ -80,6 +76,37 @@ class ArtworkResponder(private val bridge: BridgeStore) {
             Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         }.getOrDefault(Configuration.UI_MODE_NIGHT_NO)
         return mode == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    /** First enabled rule whose condition holds and whose artwork exists wins. */
+    private fun resolveRuleTheme(config: BridgeConfig): String? {
+        for (rule in config.rules) {
+            if (!rule.enabled) continue
+            val designId = when (rule.trigger) {
+                "dark_mode" -> if (isNightMode()) rule.theme else null
+                "schedule" -> if (inScheduleWindow(rule)) rule.theme else null
+                "daily_rotate" -> if (rule.themes.isNotEmpty()) {
+                    val index = (LocalDate.now().toEpochDay() % rule.themes.size).toInt()
+                    rule.themes[index]
+                } else null
+                else -> null
+            } ?: continue
+            val spec = config.designs[designId] ?: continue
+            val hash = ArtworkKeys.artworkHash(designId, spec.updatedAt, null, spec.accentFromCard)
+            bridge.artworkFileUri(hash)?.let { return it }
+        }
+        return null
+    }
+
+    private fun inScheduleWindow(rule: SkinRule): Boolean {
+        if (rule.startMinute < 0 || rule.endMinute < 0) return false
+        val cal = Calendar.getInstance()
+        val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        return if (rule.startMinute <= rule.endMinute) {
+            now >= rule.startMinute && now < rule.endMinute
+        } else {
+            now >= rule.startMinute || now < rule.endMinute
+        }
     }
 
     /** Records the outcome of one resolve call and flushes counters when due. */

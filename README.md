@@ -34,12 +34,16 @@
   - [批量套用与还原](#批量套用与还原)
   - [新卡自动套肤](#新卡自动套肤)
   - [设计编辑器：照片、参数、预览、双槽位与配方](#设计编辑器照片参数预览双槽位与配方)
-  - [深色自动换肤](#深色自动换肤)
+  - [深色自动换肤与定时 / 每日轮换](#深色自动换肤与定时--每日轮换)
   - [相似卡防混淆](#相似卡防混淆)
+  - [多图层与照片主色叠加](#多图层与照片主色叠加)
+  - [原卡保留换肤](#原卡保留换肤)
   - [自动探测图片加载入口（实验）](#自动探测图片加载入口实验)
+  - [智能位点推荐](#智能位点推荐)
   - [M0 位点编辑器](#m0-位点编辑器)
   - [快捷设置磁贴与自愈巡检](#快捷设置磁贴与自愈巡检)
-  - [配置快照与 OneShot 兼容出口](#配置快照与-oneshot-兼容出口)
+  - [文件级备份与 OneShot 界面](#文件级备份与-oneshot-界面)
+  - [配置快照](#配置快照)
 - [兼容性与降级设计](#兼容性与降级设计)
 - [工程与质量](#工程与质量)
 - [构建](#构建)
@@ -208,7 +212,7 @@ App 与 Wallet 之间不通过 Binder 或广播通信，只通过 Wallet 私有�
 |---|---|---|---|---|
 | `config.json` | App（`RootFs`） | Hook（`LocalFs`） | JSON | `globalMode`、`cards`（`listDesignId` / `tapDesignId` / `enabled` / `revision`）、`designs`、`hookSignatures`、`autoSkinNewCards`、`autoImageLoaderHook`，以及预留的 `rules` |
 | `seen.json` | Hook（`LocalFs`） | App（`RootFs`） | 每行一条 JSON | `url`、`sha256`（规范化 URL 摘要）、`context`、`seenAt`；重复观察按 10 分钟冷却合并，超过 600 行压缩为最近 300 条；App 读取最近 300 条并按 `sha256` 去重 |
-| `status.json` | Hook | App | JSON | `state`（`idle` / `loading` / `active` / `failed`）、`walletVersion`、`hookSites`、`lastUpdate`、`message`，以及节流写入的 `resolveCount` / `hitCount` / `lastResolve` |
+| `status.json` | Hook | App | JSON | `state`（`idle` / `loading` / `active` / `failed`）、`walletVersion`、`hookSites`、`lastUpdate`、`message`，节流写入的 `resolveCount` / `hitCount` / `lastResolve`，以及自动位点调用栈产生的 `suggestedSites` |
 | `artworks/<hash>.png` | App | Hook / Wallet 图片加载库 | PNG（Base64 传输、落盘前解码为二进制） | `<hash> = sha256("$designId:${spec.updatedAt}")`；另有 `__privacy.png`、`__demo.png` 两个全局模式资源 |
 
 - `BridgeStore` 是这套协议的唯一实现：Hook 侧用 `LocalFs`，App 侧用 `RootFs`，两侧共用同一份 JSON 序列化与反序列化代码；
@@ -223,10 +227,10 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 | 页面 | 内容 |
 |---|---|
-| **状态** | 标题与「重新检测」；`AuroraBackground` 极光结论卡（`StatusTag` + 结论 + 最近一次 `status.message`，Wallet 更新且位点失效时顶部告警）；2×2 指标瓦片（ROOT / 挂载点 / 已套卡面 / 已识别 URL）；「检查项」`GroupCard`（Root 权限 / LSPosed 注入 / 卡面入口 / 替换命中次数与最近 URL / Wallet 版本）；「反馈」`GroupCard`（记录诊断报告 / 配置 Hook 位点 / 最近状态更新） |
-| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计、一键隐私素卡；已识别卡片列表（URL 尾段标签、`sha256` 前 12 位与 `context`、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 还原」）；`StyleBottomSheet` 先选槽位（列表 / 刷卡 / 两者），再选 6 套内置设计或进入自定义设计编辑器 |
+| **状态** | 标题与「重新检测」；`AuroraBackground` 极光结论卡（`StatusTag` + 结论 + 最近一次 `status.message`，Wallet 更新且位点失效时顶部告警）；2×2 指标瓦片（ROOT / 挂载点 / 已套卡面 / 已识别 URL）；「检查项」`GroupCard`（Root 权限 / LSPosed 注入 / 卡面入口 / 替换命中次数与最近 URL / Wallet 版本）；「推荐位点」`GroupCard`（来自自动位点调用栈，可单个或全部采用）；「反馈」`GroupCard`（记录诊断报告 / 分享诊断报告 / 配置 Hook 位点 / 最近状态更新） |
+| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计、一键隐私素卡；已识别卡片区含**搜索框**（URL / 摘要 / 上下文）与**筛选**（全部 / 已换肤 / 原图）；卡片列表（URL 尾段标签、`sha256` 前 12 位与 `context`、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 还原」）；`StyleBottomSheet` 先选槽位（列表 / 刷卡 / 两者），再选 6 套内置设计或进入自定义设计编辑器 |
 | **时间线** | 「清空本地时间线」；最近事件列表（标题、`TimelineKind` 标签、详情、时间），记录换肤、还原、备份与状态变更，最多保留 200 条 |
-| **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、Hook 位点（卡面入口位点 M0 探针、自动探测图片加载入口实验开关）、自动化（隐私素卡 / 新卡自动套肤 / 自愈巡检）、场景规则（深色自动换肤）、数据（导出配置备份 / 立即执行自愈巡检 / 还原全部原图并卸载，带确认弹窗） |
+| **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、Hook 位点（卡面入口位点 M0 探针、自动探测图片加载入口实验开关）、自动化（隐私素卡 / 新卡自动套肤 / 自愈巡检）、场景规则（深色自动换肤 / 定时换肤 / 每日轮换）、数据（导出备份文件 / 导入备份文件 / 配置快照到时间线 / 单次写入缓存 OneShot / 立即自愈巡检 / 还原全部原图并卸载） |
 
 > 所有 `su` 读写（读取状态、合成与写入卡面、重启 Wallet）都在 `Dispatchers.IO` 执行，页面先渲染标题与「正在读取…」占位，完成后再显示数据；连续点击会由 busy 标记拦截，避免重复触发。
 
@@ -272,13 +276,35 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 | **设计配方** | 「复制配方」把参数导出为剪贴板 JSON；「粘贴配方」校验后回填模板、亮度、阴影、卡名与色标开关，方便分享与迁移 |
 | **保存并应用** | 生成 `custom_<时间戳>` 设计 → 发布 `artworks/<hash>.png` → 写映射 → 重启 Wallet |
 
-### 深色自动换肤
+### 深色自动换肤与定时 / 每日轮换
 
-「设置 → 场景规则 → 深色自动换肤」写入一条 `rules` 记录（`trigger = "dark_mode"`、`theme = "builtin_midnight"`、`enabled = true`），并在缺少 `builtin_midnight` 设计时自动创建并发布其卡面图片。Hook 侧 `resolve()` 在隐私模式之后、单卡映射之前检查该规则：若系统处于夜间模式（`Resources.getSystem().configuration.uiMode`），直接返回 Midnight 设计的卡面；白天或关闭规则后恢复原有映射。判定发生在 Wallet 进程内，不依赖 App 运行。
+三类场景规则都以 `config.rules` 记录，在 Hook 进程内按顺序求值（隐私模式之后、单卡映射之前），第一条命中且卡面图片存在的规则生效：
+
+| 规则 | 触发条件 | 默认参数 | 设置入口 |
+|---|---|---|---|
+| **深色自动换肤** | 系统夜间模式（`Resources.getSystem().configuration.uiMode`） | 主题 `builtin_midnight` | 设置 → 场景规则 → 深色自动换肤 |
+| **定时换肤** | 本地时间落在 `[startMinute, endMinute)`，支持跨午夜 | 22:00–07:00 使用 `builtin_midnight` | 设置 → 场景规则 → 定时换肤（22:00–07:00） |
+| **每日轮换** | 按 `LocalDate.now().toEpochDay() % themes.size` 选设计 | 6 套内置设计 `builtin_violet` … `builtin_pearl` | 设置 → 场景规则 → 每日轮换 |
+
+开启规则时协调器会自动创建缺失的内置设计并发布其卡面图片；关闭后对应规则 `enabled = false`，恢复原有映射。
 
 ### 相似卡防混淆
 
 设计编辑器中的「相似卡防混淆色标」开启后（`DesignSpec.accentFromCard = true`），合成器会在卡面右上角绘制一枚胶囊色标，色相由 `cardKey` 的 SHA-256 首字节决定——同一张卡每次生成颜色一致，不同卡片自动不同。作品文件名也随之变为 `sha256("$designId:$updatedAt:$cardKey")`（`ArtworkKeys.artworkHash()`），App 合成与 Hook 查找使用同一公式。
+
+### 多图层与照片主色叠加
+
+- **图层**：`LayerSpec` 支持三种 `kind`——`text`（文字，`size` 为占卡高比例）、`shape`（圆角色块）、`dot`（圆点），均可调 `x` / `y` / `scale` / `alpha` / `color`；设计编辑器提供「加文字 / 加色块 / 加圆点」、选中后滑杆调节、6 色预设与删除；配方 JSON 同步包含图层列表；
+- **照片主色叠加**：导入照片时对 24×24 缩略图统计中间调像素均值得到主色（跳过过亮/过暗像素），编辑器显示 `#RRGGBB` 并可开关「叠加照片主色」，开启后 `DesignSpec.tintColor` 驱动合成器在卡面右下角叠加一层半透明主色渐变。
+
+### 原卡保留换肤
+
+设计编辑器的「保留原卡徽标与圆角」开启后，App 通过 `INTERNET` 权限下载当前卡片的原始卡面到 `files/originals/<cardKey>.img`（`HttpURLConnection`，8s 连接 / 12s 读取超时）：
+
+- 原图作为 `original` 传入 `ArtworkComposer`，以 `DST_IN` 保留圆角与透明区；
+- 原图顶部 24% 区域裁剪为 `badgeOverlay`，按卡面宽度等比缩放叠回，保留发卡行徽标；
+- 下载失败会回退关闭开关并提示（部分卡面 URL 可能依赖 Wallet 登录态或已过期）；
+- `DesignSpec.originalPath` 与 `preserveOriginalBadge` 一并写入 `config.json`，重新合成时同样生效。
 
 ### 自动探测图片加载入口（实验）
 
@@ -295,6 +321,14 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 - 只安装实际存在的类与方法；与手动配置签名重复的候选自动跳过；
 - 自动位点以 `context = "auto"` 记录到 `seen.json`，在「卡片」页的条目摘要中可见；
 - **实验性**：自动位点会捕获 Wallet 内所有图片 URL（头像、图标等），`seen.json` 与「卡片」页会出现非卡面条目；映射替换仍只作用于已配置的卡片，未配置时不会改动任何图片（`autoSkinNewCards` 也不作用于 `auto` 上下文）。
+
+### 智能位点推荐
+
+开启自动探测后，每当自动位点命中一条已映射的卡面 URL，`WalletArtHook.captureSuggestion()` 会遍历当前线程调用栈，找到第一个位于 `com.google.android.apps.walletnfcrel` 包下的 Wallet 栈帧，反射其同名方法并生成候选 `HookSignatureSpec`（优先选择含 `String` 参数的重载，`urlArgIndex` 取首个 `String` 参数位置）：
+
+- 最多保留 3 个不同签名，写入 `status.json` 的 `suggestedSites`；
+- 「状态」页出现「推荐位点」卡片，可单个「采用」或「全部采用」，写入 `hookSignatures` 并重启 Wallet；
+- 采用后即可关闭实验性自动探测开关，只保留 Wallet 自身入口，避免捕获无关图片。
 
 ### M0 位点编辑器
 
@@ -313,10 +347,17 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
   - 开启「设置 → 自动化 → 自愈巡检」后，每次打开 App 在 `Dispatchers.IO` 自动执行一次；
   - 「设置 → 数据 → 立即执行自愈巡检」可手动触发，结果写入时间线（检查 N 项，修复 M 项）。
 
-### 配置快照与 OneShot 兼容出口
+### 文件级备份与 OneShot 界面
 
-- **配置快照**：「设置 → 数据 → 导出配置备份」把当前 `config.json` 的 JSON 快照写入时间线事件（当前不写文件，文件导出在 M1 接入）；
-- **OneShot 兼容出口**：`OneShotExporter` 面向临时 root 单次导出场景，原地覆写 `cache/image_manager_disk_cache/<sha256(url)>.0`，首次覆写前把原文件备份到 `/data/adb/walletcanvas/originals/`，并保持 inode、uid/gid、mode 与 SELinux 标签不变。这是全项目唯一显式写 Glide 缓存的位置，当前未接入界面入口（M2 接入）。
+- **文件级备份**：「设置 → 数据 → 导出备份文件」经 SAF `CreateDocument("application/json")` 保存完整 `config.json`；「导入备份文件」经 `OpenDocument` 读取并校验后调用 `ArtworkCoordinator.importConfig()` 整体替换配置、同步本地开关状态并重启 Wallet；
+- **OneShot 界面**：「设置 → 数据 → 单次写入缓存（OneShot）」打开 `OneShotScreen`，选择一张已识别卡片，按其当前映射设计（缺省取第一个 `builtin_*`）合成位图，由 `OneShotExporter` 经 `su` 原地覆写 `cache/image_manager_disk_cache/<sha256(url)>.0`：
+  - 首次覆写前 `cp -p` 备份到 `/data/adb/walletcanvas/originals/`；
+  - 通过 `base64 -d > 目标文件` 截断写入已有文件，保持 inode、owner、mode 与 SELinux 标签；
+  - 提供 `restore(artUrl)` 从备份恢复原缓存。主路径不触碰缓存目录。
+
+### 配置快照
+
+「设置 → 数据 → 导出配置快照到时间线」把当前 `config.json` 的 JSON 快照写入时间线事件，便于在应用内快速回看（完整迁移请使用文件级备份）。
 
 ---
 
@@ -332,13 +373,14 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 当前版本的已知边界：
 
-- **M0 阶段仍以手动位点为主**：已提供实验性的 Glide / Coil 自动探测开关，但基于稳定反射 + DexKit 结构定位的完整自动发现尚未实现；
-- **自动位点会捕获非卡面图片**：实验开关开启后 `seen.json` 与「卡片」页会出现无关条目，尚未做 URL 过滤；
+- **M0 阶段仍以手动位点为主**：已提供实验性的 Glide / Coil 自动探测与调用栈推荐位点，但基于稳定反射 + DexKit 结构定位的完整自动发现尚未实现；
+- **自动位点会捕获非卡面图片**：实验开关开启后 `seen.json` 与「卡片」页会出现无关条目，尚未做 URL 过滤；推荐位点依赖自动位点命中已映射 URL 后才会产生；
 - **上下文判定仍以启发式为主**：位点可显式指定 `context` 字段，未指定时按声明类名关键字推断，不保证覆盖所有版本；
-- **App 编译路径尚未传入原卡位图**：`ArtworkComposer` 已支持 `original` alpha mask，但 `ArtworkCoordinator` 当前传 `null`，圆角裁切依赖 Wallet 自身渲染；
-- **图层渲染为骨架**：`LayerSpec` 目前绘制占位圆角块；照片以整图底图参与合成，尚未支持多图层贴纸；
-- **配置备份仅写入时间线**：尚未导出为文件；设计配方目前通过剪贴板 JSON 传递；
-- **`OneShotExporter` 未接入界面**：仅作为工程内兼容出口存在。
+- **原卡下载受 URL 可用性限制**：部分卡面 URL 依赖 Wallet 登录态或会过期，下载失败时自动回退为不保留原卡；圆角遮罩仅当原图本身带透明圆角时生效；
+- **图层类型有限**：支持文字、圆角色块、圆点三种 `LayerSpec`，不支持图片贴纸与旋转；
+- **备份导入为整体替换**：不做逐项合并；备份中的 `originalPath` / `sourcePath` 指向本机私有目录，换机后需重新导入照片与原卡图；
+- **设计配方通过剪贴板 JSON 传递**，不含照片与原卡图；
+- **OneShot 依赖缓存文件已存在**：需先在 Wallet 浏览过该卡片使 Glide 生成缓存，且需要 root。
 
 ---
 
@@ -353,7 +395,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 | 版本号 | 根目录 [`VERSION`](VERSION) 为人工基准：CI 取最新 tag 的版本，`VERSION` 更新则直接使用，否则自动 patch +1；`versionCode` 取最新 tag 的 code + 1；通过 `-PwalletcanvasVersionCode` / `-PwalletcanvasVersionName` 传入 Gradle，本地构建回退 `1` / `dev-local`；release tag 为 `<versionCode>-<versionName>` |
 | 签名 | CI 用 [`uuapi/apkautosign@v1`](https://github.com/uuapi/apkautosign)，密钥只存在于 runner 临时目录；`SIGNING_CERT_SHA256` 指纹不符直接失败 |
 | 发布说明 | `generate_release_notes: true`，按 commit 自动生成；同时上传 `mapping.txt` 与 `SIGNING_INFO.txt` |
-| 代码规模 | 主源码 24 个 Kotlin/Java 文件、约 3300 行，按 `core` / `hook` / `oneshot` / `ui` 分层 |
+| 代码规模 | 主源码 25 个 Kotlin/Java 文件、约 4100 行，按 `core` / `hook` / `oneshot` / `ui` 分层 |
 
 ---
 
@@ -496,6 +538,10 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 | 相似卡防混淆 | — | — | **✓（按卡片派生色标）** |
 | 自愈巡检 | — | — | **✓（打开应用时 + 手动触发）** |
 | Wallet 更新告警 | — | — | **✓（版本变化且位点为 0 时提示）** |
+| 智能位点推荐 | — | 自适应发现 | **✓（自动位点调用栈反推 Wallet 入口）** |
+| 原卡保留换肤 | 保留圆角 / 透明区 | — | **✓（下载原图：圆角遮罩 + 徽标保留）** |
+| 多图层 / 主色 / 定时轮换 | — | 照片编辑器 | **✓（文字 / 色块 / 圆点图层、照片主色叠加、深色 / 定时 / 每日轮换）** |
+| 文件级备份 / OneShot | — | ZIP 备份 | **✓（JSON 文件导入导出、OneShot 界面）** |
 | 备份 | — | ZIP | 时间线快照（文件导出在 M1） |
 | 界面 | 临时 root 单次版 App | 应用内界面 | **ApkUiKit 0.12.1 四页签（默认 COUI）** |
 | 框架 API | — | LSPosed | **libxposed API 102** |
@@ -508,9 +554,10 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 - [x] **M0（0.1.0）**：libxposed API 102 模块骨架、配置驱动 Hook、四文件桥、唯一决策点与写入口、图像合成骨架、6 套内置设计、隐私素卡、四页签 UI、M0 位点编辑器、CI 自动发版
 - [x] **0.1.1**：写入通道改为 stdin 管道（修复大图 argv 超限与 PNG 被写成 Base64 文本）、UI 读写全部移出主线程、Hook 热路径配置缓存与 `seen` 去重压缩、规范化 URL 卡身份、新卡自动套肤、Glide / Coil 自动位点实验开关、`adaptArg` 安全放行
 - [x] **0.1.2**：设计编辑器（照片导入 / 亮度 / 阴影 / 卡名 / 实时预览 / 设计配方）、列表与刷卡双槽位与位点 `context`、深色自动换肤、相似卡防混淆色标、快捷设置磁贴、自愈巡检、Wallet 更新告警、位点命中统计
-- [ ] **M1**：基于稳定反射 + DexKit 结构定位的完整自动位点发现；原卡位图接入合成（alpha mask 生效）；多图层贴纸；配置备份导出为文件
-- [ ] **M2**：`OneShotExporter` 界面入口
-- [ ] **M3**：差异化能力（F1–F9 / U1–U6）：品牌基因保留换肤、新卡自动入包换肤、场景化自动换肤、相似卡防混淆等
+- [x] **0.1.3**：智能位点推荐（自动位点调用栈反推）、原卡保留换肤（下载原图 + 圆角遮罩 + 徽标保留）、多图层（文字 / 色块 / 圆点）、照片主色叠加、定时与每日轮换规则、卡片搜索筛选、诊断报告分享、文件级备份导入导出、OneShot 界面入口
+- [ ] **M1**：基于 DexKit 的离线位点候选扫描（不依赖自动位点先命中）；图层图片贴纸与旋转；原卡徽标区域可选裁剪
+- [ ] **M2**：多语言界面；卡片分组与批量操作
+- [ ] **M3**：差异化能力（F1–F9 / U1–U6）：品牌基因保留换肤增强、场景化自动换肤扩展、相似卡防混淆增强
 
 详细规划与效果级去重决策表见 [`docs/实现文档.md`](docs/实现文档.md)。
 

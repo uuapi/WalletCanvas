@@ -15,6 +15,8 @@ object WalletArtHook {
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "walletcanvas-hook").apply { isDaemon = true }
     }
+    private val suggestionLock = Any()
+    private val suggestions = linkedSetOf<HookSignatureSpec>()
 
     fun install(base: XposedInterface, classLoader: ClassLoader, walletVersion: String) {
         val bridge = BridgeStore(BridgeStore.LocalFs())
@@ -41,7 +43,7 @@ object WalletArtHook {
                     val method = findMethod(classLoader, spec) ?: continue
                     runCatching {
                         base.hook(method).intercept { chain ->
-                            intercept(chain, spec, responder)
+                            intercept(chain, spec, responder, bridge, classLoader)
                         }
                         if (spec.context == "auto") automatic++ else configured++
                     }.onFailure { t ->
@@ -90,13 +92,19 @@ object WalletArtHook {
         chain: XposedInterface.Chain,
         spec: HookSignatureSpec,
         responder: ArtworkResponder,
+        bridge: BridgeStore,
+        classLoader: ClassLoader,
     ): Any? {
         val args = chain.args.toTypedArray()
         val context = contextOf(chain, spec)
         if (spec.replaceMode == "result") {
             val original = runCatching { chain.proceed() }.getOrNull()
             val url = original as? String ?: return original
-            return responder.resolve(url, context) ?: original
+            val replacement = responder.resolve(url, context)
+            if (replacement != null && spec.context == "auto") {
+                captureSuggestion(chain, classLoader, bridge)
+            }
+            return replacement ?: original
         }
         if (spec.urlArgIndex < args.size) {
             val candidate = args[spec.urlArgIndex]
@@ -105,6 +113,7 @@ object WalletArtHook {
                 val replacement = responder.resolve(url, context)
                 if (replacement == null) return chain.proceed()
                 val adapted = adaptArg(candidate, replacement) ?: return chain.proceed()
+                if (spec.context == "auto") captureSuggestion(chain, classLoader, bridge)
                 args[spec.urlArgIndex] = adapted
                 return chain.proceed(args)
             }
@@ -146,6 +155,48 @@ object WalletArtHook {
             name.contains("quick", true) || name.contains("tap", true) -> "tap"
             name.contains("cache", true) -> "cache"
             else -> "list"
+        }
+    }
+
+    /**
+     * Runtime site recommendation: when an auto-detected Glide/Coil hook resolves a mapped card
+     * URL, walk the current call stack to find the Wallet frame that handed the URL to the image
+     * loader and record its method signature as a suggested hook site in status.json.
+     */
+    private fun captureSuggestion(chain: XposedInterface.Chain, classLoader: ClassLoader, bridge: BridgeStore) {
+        val walletPrefix = "com.google.android.apps.walletnfcrel"
+        val frames = runCatching { Thread.currentThread().stackTrace }.getOrNull() ?: return
+        for (frame in frames) {
+            val className = frame.className
+            if (!className.startsWith(walletPrefix)) continue
+            val clazz = runCatching { Class.forName(className, false, classLoader) }.getOrNull() ?: continue
+            val methods = clazz.declaredMethods.filter { it.name == frame.methodName }
+            if (methods.isEmpty()) continue
+            val chosen = methods.firstOrNull { m -> m.parameterTypes.any { it == String::class.java } }
+                ?: methods.firstOrNull() ?: continue
+            val params = chosen.parameterTypes.map { it.name }
+            val urlIndex = chosen.parameterTypes.indexOfFirst { it == String::class.java }.coerceAtLeast(0)
+            val candidate = HookSignatureSpec(
+                className = className,
+                methodName = chosen.name,
+                parameterTypes = params,
+                urlArgIndex = urlIndex,
+                replaceMode = "arg",
+                enabled = true,
+                context = "list",
+            )
+            var added = false
+            synchronized(suggestionLock) {
+                if (suggestions.size < 3 && suggestions.none { AutoHookSites.sameSignature(it, candidate) }) {
+                    suggestions.add(candidate)
+                    added = true
+                }
+            }
+            if (added) {
+                val snapshot = synchronized(suggestionLock) { suggestions.toList() }
+                runCatching { bridge.updateStatus { it.copy(suggestedSites = snapshot) } }
+            }
+            return
         }
     }
 }

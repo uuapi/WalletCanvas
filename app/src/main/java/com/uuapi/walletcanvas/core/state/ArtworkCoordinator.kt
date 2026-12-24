@@ -2,8 +2,10 @@ package com.uuapi.walletcanvas.core.state
 
 import android.graphics.Bitmap
 import com.uuapi.walletcanvas.core.artwork.ArtworkComposer
+import com.uuapi.walletcanvas.core.artwork.DesignCatalog
 import com.uuapi.walletcanvas.core.discovery.ArtworkKeys
 import com.uuapi.walletcanvas.core.model.ApplyResult
+import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.CardDesign
 import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.model.HookSignatureSpec
@@ -212,6 +214,108 @@ class ArtworkCoordinator(
         state.addEvent(TimelineKind.STATUS, "自愈巡检", "检查 $checked 项，修复 $fixed 项")
         ApplyResult(true, "巡检完成：检查 $checked 项，修复 $fixed 项")
     }
+
+    /** Appends suggested sites (from the auto-hook call stack) to hookSignatures and restarts Wallet. */
+    fun addHookSignatures(extra: List<HookSignatureSpec>): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        val existing = config.hookSignatures
+        val merged = existing + extra.filterNot { candidate ->
+            existing.any { sameSignature(it, candidate) }
+        }
+        if (merged.size == existing.size) return ApplyResult(false, "位点已存在")
+        if (!bridge.writeConfig(config.copy(hookSignatures = merged))) {
+            return ApplyResult(false, "写入 Hook 位点失败，请检查 root 权限")
+        }
+        RootShell.forceStopWallet()
+        state.addEvent(TimelineKind.STATUS, "已采用推荐位点", "${merged.size - existing.size} 个新增")
+        ApplyResult(true, "已添加 ${merged.size - existing.size} 个位点并重启 Wallet")
+    }
+
+    /** Replaces the whole bridge config (used by file-level backup import) and restarts Wallet. */
+    fun importConfig(imported: BridgeConfig): ApplyResult = synchronized(lock) {
+        val current = bridge.readConfig()
+        val next = imported.copy(version = current.version)
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        state.autoSkinNewCards = next.autoSkinNewCards
+        state.privacyMode = next.globalMode == "privacy"
+        RootShell.forceStopWallet()
+        state.addEvent(
+            TimelineKind.BACKUP,
+            "已导入配置备份",
+            "卡片 ${next.cards.size} · 设计 ${next.designs.size} · 位点 ${next.hookSignatures.size}",
+        )
+        ApplyResult(true, "已导入：卡片 ${next.cards.size} · 设计 ${next.designs.size} · 位点 ${next.hookSignatures.size}")
+    }
+
+    /**
+     * Enables the `schedule` rule: 22:00–07:00 local time serves the built-in midnight design.
+     */
+    fun setScheduleRule(enabled: Boolean): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        val theme = ensureBuiltinDesign(config, DARK_THEME_ID, "Midnight", "midnight")
+        val nextConfig = theme.second
+        val rules = nextConfig.rules.filterNot { it.trigger == "schedule" } + SkinRule(
+            trigger = "schedule",
+            theme = DARK_THEME_ID,
+            enabled = enabled,
+            startMinute = 22 * 60,
+            endMinute = 7 * 60,
+        )
+        val next = nextConfig.copy(rules = rules)
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        if (enabled) publishIfMissing(theme.first)
+        RootShell.forceStopWallet()
+        state.addEvent(TimelineKind.STATUS, if (enabled) "已开启定时换肤（22:00–07:00）" else "已关闭定时换肤")
+        ApplyResult(true, if (enabled) "已开启定时换肤，正在重启 Wallet" else "已关闭定时换肤，正在重启 Wallet")
+    }
+
+    /**
+     * Enables the `daily_rotate` rule: rotates through the six built-in designs by epoch day.
+     */
+    fun setDailyRotateRule(enabled: Boolean): ApplyResult = synchronized(lock) {
+        var config = bridge.readConfig()
+        val themes = mutableListOf<String>()
+        DesignCatalog.ids.forEach { templateId ->
+            val id = "builtin_$templateId"
+            val ensured = ensureBuiltinDesign(config, id, templateId.replaceFirstChar { it.uppercase() }, templateId)
+            config = ensured.second
+            themes += id
+        }
+        val rules = config.rules.filterNot { it.trigger == "daily_rotate" } + SkinRule(
+            trigger = "daily_rotate",
+            enabled = enabled,
+            themes = themes,
+        )
+        val next = config.copy(rules = rules)
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        if (enabled) themes.forEach { id -> next.designs[id]?.let { publishIfMissing(it) } }
+        RootShell.forceStopWallet()
+        state.addEvent(TimelineKind.STATUS, if (enabled) "已开启每日轮换" else "已关闭每日轮换")
+        ApplyResult(true, if (enabled) "已开启每日轮换，正在重启 Wallet" else "已关闭每日轮换，正在重启 Wallet")
+    }
+
+    private fun ensureBuiltinDesign(
+        config: BridgeConfig,
+        id: String,
+        name: String,
+        templateId: String,
+    ): Pair<DesignSpec, BridgeConfig> {
+        config.designs[id]?.let { return it to config }
+        val spec = DesignSpec(id = id, name = name, templateId = templateId, sourcePath = null)
+        return spec to config.copy(designs = config.designs + (id to spec))
+    }
+
+    private fun publishIfMissing(spec: DesignSpec) {
+        val hash = ArtworkKeys.artworkHash(spec.id, spec.updatedAt, null, spec.accentFromCard)
+        if (!bridge.existsAbsolute("${RootShell.BRIDGE_DIR}/artworks/$hash.png")) {
+            publishArtwork(spec, null)
+        }
+    }
+
+    private fun sameSignature(a: HookSignatureSpec, b: HookSignatureSpec): Boolean =
+        a.className == b.className &&
+            a.methodName == b.methodName &&
+            a.parameterTypes.joinToString(",") == b.parameterTypes.joinToString(",")
 
     private fun writeSpecialArtwork(mode: String) {
         val bmp = Bitmap.createBitmap(

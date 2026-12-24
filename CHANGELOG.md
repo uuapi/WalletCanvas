@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.3
+
+- 新增智能位点推荐：自动位点命中已映射 URL 时读取调用栈，反推 Wallet 包下首个栈帧的方法签名写入 `status.json` 的 `suggestedSites`，状态页可单个或全部采用。
+- 新增原卡保留换肤：新增 `INTERNET` 权限，编辑器下载原卡图到私有目录；合成时原图作 alpha mask 保留圆角，顶部 24% 裁剪为徽标叠回（`DesignSpec.originalPath` / `preserveOriginalBadge`）。
+- 图层升级为真实绘制：`LayerSpec` 支持 `text` / `shape` / `dot`，可调位置、缩放、透明度、颜色与字号；编辑器支持增删与选中编辑，配方 JSON 同步图层。
+- 新增照片主色提取与叠加：导入照片时统计主色，`DesignSpec.tintColor` 驱动右下角半透明主色渐变。
+- 场景规则扩展：新增 `schedule`（22:00–07:00）与 `daily_rotate`（按日期轮换 6 套内置设计），设置页可开关。
+- 新增卡面导出到相册与系统分享（MediaStore）。
+- 新增文件级备份导出 / 导入（SAF JSON，整体替换配置并重启 Wallet）。
+- `OneShotExporter` 改为 root shell 实现（`cp -p` 备份、stdin 写回、支持 `restore`），设置页新增「单次写入缓存（OneShot）」界面入口。
+- 卡片页新增搜索与筛选（全部 / 已换肤 / 原图）；状态页新增「分享诊断报告」。
+
 ## 0.1.2
 
 - 新增设计编辑器：照片导入（SAF，复制到私有目录）、6 套模板切换、亮度 / 阴影 / 卡名文字、实时预览、设计配方复制与粘贴（剪贴板 JSON）。

@@ -26,6 +26,12 @@ data class LayerSpec(
     val y: Float = 0f,
     val scale: Float = 1f,
     val alpha: Float = 1f,
+    /** shape | text | dot */
+    val kind: String = "shape",
+    val text: String = "",
+    val color: Int = -1,
+    /** Text size (for kind = text) as a fraction of card height. */
+    val size: Float = 0.06f,
 )
 
 /** All editable inputs; custom bitmap is referenced by file path, never baked into a previous output. */
@@ -40,6 +46,10 @@ data class DesignSpec(
     val showCardName: Boolean = false,
     val cardName: String = "",
     val preserveOriginalBadge: Boolean = false,
+    /** App-private path of the downloaded original card art; used for mask and badge retention. */
+    val originalPath: String? = null,
+    /** Optional photo-derived tint overlay colour (0 = disabled). */
+    val tintColor: Int = 0,
     /** Draws a deterministic accent mark derived from the card key so look-alike cards differ. */
     val accentFromCard: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis(),
@@ -66,9 +76,14 @@ data class BridgeConfig(
 )
 
 data class SkinRule(
-    val trigger: String = "dark_mode",
+    val trigger: String = "dark_mode", // dark_mode | schedule | daily_rotate
     val theme: String = "night",
     val enabled: Boolean = false,
+    /** For schedule: local-time window [startMinute, endMinute); -1 means unset. */
+    val startMinute: Int = -1,
+    val endMinute: Int = -1,
+    /** For daily_rotate: candidate design ids rotated by epoch day. */
+    val themes: List<String> = emptyList(),
 )
 
 /** M0-configurable hook site; real obfuscated signatures are filled by on-device probing. */
@@ -92,6 +107,8 @@ data class StatusInfo(
     val resolveCount: Int = 0,
     val hitCount: Int = 0,
     val lastResolve: String = "",
+    /** Hook sites suggested from the call stack of auto-detected Glide/Coil loads. */
+    val suggestedSites: List<HookSignatureSpec> = emptyList(),
 )
 
 data class SeenEntry(

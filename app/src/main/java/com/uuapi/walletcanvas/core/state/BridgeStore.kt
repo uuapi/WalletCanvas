@@ -169,18 +169,12 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             put("rules", JSONArray().apply {
                 c.rules.forEach { r -> put(JSONObject().apply {
                     put("trigger", r.trigger); put("theme", r.theme); put("enabled", r.enabled)
+                    put("startMinute", r.startMinute); put("endMinute", r.endMinute)
+                    put("themes", JSONArray(r.themes))
                 }) }
             })
             put("hookSignatures", JSONArray().apply {
-                c.hookSignatures.forEach { s -> put(JSONObject().apply {
-                    put("className", s.className)
-                    put("methodName", s.methodName)
-                    put("parameterTypes", JSONArray(s.parameterTypes))
-                    put("urlArgIndex", s.urlArgIndex)
-                    put("replaceMode", s.replaceMode)
-                    put("enabled", s.enabled)
-                    put("context", s.context)
-                }) }
+                c.hookSignatures.forEach { put(signatureToJson(it)) }
             })
         }
 
@@ -206,27 +200,21 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             o.optJSONArray("rules")?.let { arr ->
                 for (i in 0 until arr.length()) {
                     val v = arr.getJSONObject(i)
-                    rules += SkinRule(v.optString("trigger", "dark_mode"), v.optString("theme", "night"), v.optBoolean("enabled"))
+                    val themes = mutableListOf<String>()
+                    v.optJSONArray("themes")?.let { ta -> for (j in 0 until ta.length()) themes += ta.getString(j) }
+                    rules += SkinRule(
+                        trigger = v.optString("trigger", "dark_mode"),
+                        theme = v.optString("theme", "night"),
+                        enabled = v.optBoolean("enabled"),
+                        startMinute = v.optInt("startMinute", -1),
+                        endMinute = v.optInt("endMinute", -1),
+                        themes = themes,
+                    )
                 }
             }
             val signatures = mutableListOf<HookSignatureSpec>()
             o.optJSONArray("hookSignatures")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val v = arr.getJSONObject(i)
-                    val types = mutableListOf<String>()
-                    v.optJSONArray("parameterTypes")?.let { ta ->
-                        for (j in 0 until ta.length()) types += ta.getString(j)
-                    }
-                    signatures += HookSignatureSpec(
-                        className = v.optString("className"),
-                        methodName = v.optString("methodName"),
-                        parameterTypes = types,
-                        urlArgIndex = v.optInt("urlArgIndex"),
-                        replaceMode = v.optString("replaceMode", "arg"),
-                        enabled = v.optBoolean("enabled", true),
-                        context = v.optString("context", ""),
-                    )
-                }
+                for (i in 0 until arr.length()) signatures += signatureFromJson(arr.getJSONObject(i))
             }
             return BridgeConfig(
                 version = o.optInt("version", 1),
@@ -247,12 +235,15 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             put("brightness", d.brightness); put("shade", d.shade)
             put("showCardName", d.showCardName); put("cardName", d.cardName)
             put("preserveOriginalBadge", d.preserveOriginalBadge)
+            put("originalPath", d.originalPath)
+            put("tintColor", d.tintColor)
             put("accentFromCard", d.accentFromCard)
             put("updatedAt", d.updatedAt)
             put("layers", JSONArray().apply {
                 d.layers.forEach { l -> put(JSONObject().apply {
                     put("name", l.name); put("visible", l.visible); put("x", l.x)
                     put("y", l.y); put("scale", l.scale); put("alpha", l.alpha)
+                    put("kind", l.kind); put("text", l.text); put("color", l.color); put("size", l.size)
                 }) }
             })
         }
@@ -269,6 +260,10 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                         y = v.optDouble("y").toFloat(),
                         scale = v.optDouble("scale", 1.0).toFloat(),
                         alpha = v.optDouble("alpha", 1.0).toFloat(),
+                        kind = v.optString("kind", "shape"),
+                        text = v.optString("text", ""),
+                        color = v.optInt("color", -1),
+                        size = v.optDouble("size", 0.06).toFloat(),
                     )
                 }
             }
@@ -283,6 +278,8 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                 showCardName = o.optBoolean("showCardName"),
                 cardName = o.optString("cardName"),
                 preserveOriginalBadge = o.optBoolean("preserveOriginalBadge"),
+                originalPath = o.optString("originalPath").ifBlank { null },
+                tintColor = o.optInt("tintColor", 0),
                 accentFromCard = o.optBoolean("accentFromCard"),
                 updatedAt = o.optLong("updatedAt"),
             )
@@ -293,17 +290,51 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             put("hookSites", s.hookSites); put("lastUpdate", s.lastUpdate); put("message", s.message)
             put("resolveCount", s.resolveCount); put("hitCount", s.hitCount)
             put("lastResolve", s.lastResolve)
+            put("suggestedSites", JSONArray().apply { s.suggestedSites.forEach { put(signatureToJson(it)) } })
         }
 
-        fun statusFromJson(o: JSONObject): StatusInfo = StatusInfo(
-            state = o.optString("state", "idle"),
-            walletVersion = o.optString("walletVersion"),
-            hookSites = o.optInt("hookSites"),
-            lastUpdate = o.optLong("lastUpdate"),
-            message = o.optString("message"),
-            resolveCount = o.optInt("resolveCount"),
-            hitCount = o.optInt("hitCount"),
-            lastResolve = o.optString("lastResolve"),
-        )
+        fun statusFromJson(o: JSONObject): StatusInfo {
+            val suggested = mutableListOf<HookSignatureSpec>()
+            o.optJSONArray("suggestedSites")?.let { arr ->
+                for (i in 0 until arr.length()) suggested += signatureFromJson(arr.getJSONObject(i))
+            }
+            return StatusInfo(
+                state = o.optString("state", "idle"),
+                walletVersion = o.optString("walletVersion"),
+                hookSites = o.optInt("hookSites"),
+                lastUpdate = o.optLong("lastUpdate"),
+                message = o.optString("message"),
+                resolveCount = o.optInt("resolveCount"),
+                hitCount = o.optInt("hitCount"),
+                lastResolve = o.optString("lastResolve"),
+                suggestedSites = suggested,
+            )
+        }
+
+        fun signatureToJson(s: HookSignatureSpec): JSONObject = JSONObject().apply {
+            put("className", s.className)
+            put("methodName", s.methodName)
+            put("parameterTypes", JSONArray(s.parameterTypes))
+            put("urlArgIndex", s.urlArgIndex)
+            put("replaceMode", s.replaceMode)
+            put("enabled", s.enabled)
+            put("context", s.context)
+        }
+
+        fun signatureFromJson(v: JSONObject): HookSignatureSpec {
+            val types = mutableListOf<String>()
+            v.optJSONArray("parameterTypes")?.let { ta ->
+                for (j in 0 until ta.length()) types += ta.getString(j)
+            }
+            return HookSignatureSpec(
+                className = v.optString("className"),
+                methodName = v.optString("methodName"),
+                parameterTypes = types,
+                urlArgIndex = v.optInt("urlArgIndex"),
+                replaceMode = v.optString("replaceMode", "arg"),
+                enabled = v.optBoolean("enabled", true),
+                context = v.optString("context", ""),
+            )
+        }
     }
 }

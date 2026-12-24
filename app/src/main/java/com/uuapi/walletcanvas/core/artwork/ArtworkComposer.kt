@@ -82,22 +82,35 @@ object ArtworkComposer {
     const val DEFAULT_HEIGHT = 812
 
     /** Shared entry for the coordinator and the in-app editor preview: spec (+ card key for the
-     *  accent mark) in, card bitmap out. */
-    fun composeCard(spec: DesignSpec, cardKey: String? = null): Bitmap = compose(
-        spec = spec,
-        original = null,
-        accentSeed = if (spec.accentFromCard) cardKey else null,
-        namePainter = { canvas, rect ->
-            if (spec.showCardName && spec.cardName.isNotBlank()) {
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.WHITE
-                    textSize = rect.height() * 0.055f
-                    isFakeBoldText = true
+     *  accent mark) in, card bitmap out. When the spec keeps the original card art, the original
+     *  bitmap is used both as alpha mask (rounded corners) and as the top badge overlay. */
+    fun composeCard(spec: DesignSpec, cardKey: String? = null): Bitmap {
+        val original = spec.originalPath?.let { path ->
+            runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
+        }
+        val badge = if (spec.preserveOriginalBadge && original != null) cropTopBand(original) else null
+        return compose(
+            spec = spec,
+            original = original,
+            badgeOverlay = badge,
+            accentSeed = if (spec.accentFromCard) cardKey else null,
+            namePainter = { canvas, rect ->
+                if (spec.showCardName && spec.cardName.isNotBlank()) {
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.WHITE
+                        textSize = rect.height() * 0.055f
+                        isFakeBoldText = true
+                    }
+                    canvas.drawText(spec.cardName, rect.width() * 0.07f, rect.height() * 0.88f, paint)
                 }
-                canvas.drawText(spec.cardName, rect.width() * 0.07f, rect.height() * 0.88f, paint)
-            }
-        },
-    )
+            },
+        )
+    }
+
+    private fun cropTopBand(src: Bitmap): Bitmap {
+        val h = (src.height * 0.24f).toInt().coerceAtLeast(1)
+        return Bitmap.createBitmap(src, 0, 0, src.width, h)
+    }
 
     fun compose(
         spec: DesignSpec,
@@ -122,11 +135,25 @@ object ArtworkComposer {
         canvas.drawBitmap(base, 0f, 0f, paint)
         paint.colorFilter = null
 
+        if (spec.tintColor != 0) {
+            val tint = Color.argb(
+                0x73,
+                Color.red(spec.tintColor),
+                Color.green(spec.tintColor),
+                Color.blue(spec.tintColor),
+            )
+            val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(w.toFloat(), 0f, w * 0.35f, h.toFloat(), Color.TRANSPARENT, tint, Shader.TileMode.CLAMP)
+            }
+            canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), tintPaint)
+        }
+
         for (layer in spec.layers.filter { it.visible }) {
             drawLayer(canvas, layer, w, h)
         }
         if (spec.preserveOriginalBadge && badgeOverlay != null) {
-            canvas.drawBitmap(badgeOverlay, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG))
+            val dst = RectF(0f, 0f, w.toFloat(), w.toFloat() * badgeOverlay.height / badgeOverlay.width)
+            canvas.drawBitmap(badgeOverlay, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         }
         if (spec.showCardName && spec.cardName.isNotBlank()) {
             namePainter(canvas, Rect(0, 0, w, h))
@@ -158,12 +185,26 @@ object ArtworkComposer {
     }
 
     private fun drawLayer(canvas: Canvas, layer: LayerSpec, w: Int, h: Int) {
-        val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha = (layer.alpha * 255).toInt().coerceIn(0, 255) }
-        canvas.save()
-        canvas.translate(layer.x * w, layer.y * h)
-        canvas.scale(layer.scale, layer.scale)
-        canvas.drawRoundRect(RectF(0f, 0f, w * 0.32f, h * 0.12f), h * 0.04f, h * 0.04f, lp.apply { color = Color.WHITE })
-        canvas.restore()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            alpha = (layer.alpha.coerceIn(0f, 1f) * 255).toInt()
+            color = layer.color
+        }
+        when (layer.kind) {
+            "text" -> {
+                if (layer.text.isBlank()) return
+                paint.textSize = h * layer.size.coerceIn(0.02f, 0.3f)
+                paint.isFakeBoldText = true
+                canvas.drawText(layer.text, layer.x * w, layer.y * h, paint)
+            }
+            "dot" -> canvas.drawCircle(layer.x * w, layer.y * h, h * 0.08f * layer.scale, paint)
+            else -> {
+                val left = layer.x * w
+                val top = layer.y * h
+                val width = w * 0.28f * layer.scale
+                val height = h * 0.1f * layer.scale
+                canvas.drawRoundRect(RectF(left, top, left + width, top + height), height / 2f, height / 2f, paint)
+            }
+        }
     }
 
     /**

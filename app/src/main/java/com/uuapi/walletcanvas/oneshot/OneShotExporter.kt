@@ -1,53 +1,41 @@
 package com.uuapi.walletcanvas.oneshot
 
 import android.graphics.Bitmap
-import android.system.Os
 import com.uuapi.walletcanvas.core.discovery.ArtworkKeys
+import com.uuapi.walletcanvas.core.root.RootShell
 import java.io.ByteArrayOutputStream
-import java.io.File
+import java.util.Base64
 
-data class FileAttrs(val uid: Int, val gid: Int, val mode: Int, val selinuxContext: String?)
-
-/** Only used by the temporary-root compatibility mode; main path never touches the cache. */
+/**
+ * Temporary-root compatibility mode: overwrites one Glide disk-cache entry in place.
+ *
+ * Runs through the `su` shell because the app process itself is not root. The original file is
+ * copied to /data/adb/walletcanvas/originals first, and writing to the existing file with `>`
+ * keeps its inode, owner, mode and SELinux label intact. The main hook path never touches the
+ * cache directory.
+ */
 class OneShotExporter(
-    private val cacheDir: File = File(com.uuapi.walletcanvas.core.root.RootShell.CACHE_DIR),
-    private val originalsDir: File = File("/data/adb/walletcanvas/originals"),
+    private val cacheDir: String = RootShell.CACHE_DIR,
+    private val originalsDir: String = "/data/adb/walletcanvas/originals",
 ) {
     fun export(artUrl: String, artwork: Bitmap): Boolean = runCatching {
         val key = ArtworkKeys.sha256(artUrl)
-        val target = File(cacheDir, "$key.0")
-        require(target.isFile) { "缓存文件不存在，请先在 Google Wallet 中浏览该卡片" }
-        val attrs = snapshot(target)
-        originalsDir.mkdirs()
-        val backup = File(originalsDir, "$key.0")
-        if (!backup.exists()) target.copyTo(backup, overwrite = false)
-
+        val target = "$cacheDir/$key.0"
+        if (!RootShell.run("test -f '$target'").ok) return false
+        val backup = "$originalsDir/$key.0"
+        RootShell.run("mkdir -p '$originalsDir' && ([ -f '$backup' ] || cp -p '$target' '$backup')")
         val bytes = ByteArrayOutputStream().use { out ->
             artwork.compress(Bitmap.CompressFormat.PNG, 100, out)
             out.toByteArray()
         }
-        // In-place overwrite: keep inode, owner, mode and SELinux label unchanged.
-        target.outputStream().use { it.write(bytes) }
-        Os.chown(target.absolutePath, attrs.uid, attrs.gid)
-        Os.chmod(target.absolutePath, attrs.mode)
-        attrs.selinuxContext?.let { ctx ->
-            runCatching {
-                Os.setxattr(
-                    target.absolutePath,
-                    "security.selinux",
-                    ctx.toByteArray(Charsets.UTF_8) + byteArrayOf(0),
-                    0,
-                )
-            }
-        }
-        true
+        RootShell.writeBase64(target, Base64.getEncoder().encodeToString(bytes)).ok
     }.getOrDefault(false)
 
-    private fun snapshot(file: File): FileAttrs {
-        val st = Os.stat(file.absolutePath)
-        val ctx = runCatching {
-            Os.getxattr(file.absolutePath, "security.selinux").toString(Charsets.UTF_8).trimEnd('\u0000')
-        }.getOrNull()
-        return FileAttrs(st.st_uid, st.st_gid, st.st_mode and 0x1FF, ctx)
+    /** Restores the backed-up original cache entry if one exists. */
+    fun restore(artUrl: String): Boolean {
+        val key = ArtworkKeys.sha256(artUrl)
+        val backup = "$originalsDir/$key.0"
+        val target = "$cacheDir/$key.0"
+        return RootShell.run("[ -f '$backup' ] && cp -p '$backup' '$target'").ok
     }
 }

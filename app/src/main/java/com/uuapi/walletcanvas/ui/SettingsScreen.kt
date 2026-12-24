@@ -1,5 +1,7 @@
 package com.uuapi.walletcanvas.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.uuapi.apkuikit.GroupCard
 import com.uuapi.apkuikit.RowDivider
@@ -37,6 +40,7 @@ import com.uuapi.walletcanvas.core.state.StateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 private data class SettingsSnapshot(val config: BridgeConfig, val status: StatusInfo)
 
@@ -56,9 +60,11 @@ fun LazyListScope.SettingsScreen(
     item(key = "settings") {
         val snapshot by rememberLoaded(revision) { loadSettingsSnapshot(bridge) }
         val scope = rememberCoroutineScope()
+        val context = LocalContext.current
         var busy by remember { mutableStateOf(false) }
         var showRestoreAll by remember { mutableStateOf(false) }
         var showHookEditor by remember { mutableStateOf(false) }
+        var showOneShot by remember { mutableStateOf(false) }
 
         fun runAction(block: () -> ApplyResult) {
             if (busy) return
@@ -70,6 +76,32 @@ fun LazyListScope.SettingsScreen(
                 busy = false
                 if (result.ok) toast.success(result.message) else toast.error(result.message)
                 onRefresh()
+            }
+        }
+
+        val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri != null) {
+                runAction {
+                    val current = snapshot?.config ?: BridgeConfig()
+                    val json = BridgeStore.configToJson(current).toString(2)
+                    val ok = runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                        true
+                    }.getOrDefault(false)
+                    ApplyResult(ok, if (ok) "备份文件已导出" else "导出失败")
+                }
+            }
+        }
+        val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                runAction {
+                    val text = runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull()
+                    val parsed = text?.let { runCatching { BridgeStore.configFromJson(JSONObject(it)) }.getOrNull() }
+                    if (parsed == null) ApplyResult(false, "不是有效的 WalletCanvas 备份文件")
+                    else coordinator.importConfig(parsed)
+                }
             }
         }
 
@@ -162,14 +194,46 @@ fun LazyListScope.SettingsScreen(
             ) { enabled ->
                 runAction { coordinator.setDarkModeRule(enabled) }
             }
+            RowDivider()
+            SettingsSwitchRow(
+                icon = android.R.drawable.ic_menu_recent_history,
+                title = "定时换肤（22:00–07:00）",
+                summary = "本地时间落在夜间时段时使用 Midnight 设计，白天恢复原映射",
+                checked = config.rules.any { it.trigger == "schedule" && it.enabled },
+            ) { enabled ->
+                runAction { coordinator.setScheduleRule(enabled) }
+            }
+            RowDivider()
+            SettingsSwitchRow(
+                icon = android.R.drawable.ic_menu_day,
+                title = "每日轮换",
+                summary = "按日期在 6 套内置设计之间轮换（同一卡当天固定）",
+                checked = config.rules.any { it.trigger == "daily_rotate" && it.enabled },
+            ) { enabled ->
+                runAction { coordinator.setDailyRotateRule(enabled) }
+            }
         }
         Spacer(Modifier.height(16.dp))
         SectionHeader("数据")
         GroupCard {
             SettingsActionRow(
                 icon = android.R.drawable.ic_menu_save,
-                title = "导出配置备份",
-                summary = "将当前 config.json 快照记录到时间线（JSON）",
+                title = "导出备份文件",
+                summary = "把完整 config.json（卡片 / 设计 / 规则 / 位点）保存为 JSON 文件",
+                onClick = { exportLauncher.launch("walletcanvas-backup.json") },
+            )
+            RowDivider()
+            SettingsActionRow(
+                icon = android.R.drawable.ic_menu_upload,
+                title = "导入备份文件",
+                summary = "选择之前导出的 JSON，整体替换当前配置并重启 Wallet",
+                onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
+            )
+            RowDivider()
+            SettingsActionRow(
+                icon = android.R.drawable.ic_menu_edit,
+                title = "导出配置快照到时间线",
+                summary = "把当前 config.json 快照记录到时间线（JSON）",
                 onClick = {
                     runAction {
                         val json = BridgeStore.configToJson(config).toString(2)
@@ -177,6 +241,13 @@ fun LazyListScope.SettingsScreen(
                         ApplyResult(true, "配置快照已记录到时间线")
                     }
                 },
+            )
+            RowDivider()
+            SettingsActionRow(
+                icon = android.R.drawable.ic_menu_manage,
+                title = "单次写入缓存（OneShot）",
+                summary = "临时 root 兼容：原地覆写某张卡的 Glide 缓存文件（首次先备份原图）",
+                onClick = { showOneShot = true },
             )
             RowDivider()
             SettingsActionRow(
@@ -197,6 +268,10 @@ fun LazyListScope.SettingsScreen(
 
         if (showHookEditor) {
             HookSignatureScreen(bridge, coordinator, toast, onDismiss = { showHookEditor = false }, onRefresh = onRefresh)
+        }
+
+        if (showOneShot) {
+            OneShotScreen(bridge, toast, onDismiss = { showOneShot = false })
         }
 
         if (showRestoreAll) {

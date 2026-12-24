@@ -2,7 +2,13 @@ package com.uuapi.walletcanvas.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -12,7 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -21,10 +26,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,22 +52,26 @@ import com.uuapi.walletcanvas.core.artwork.ArtworkComposer
 import com.uuapi.walletcanvas.core.artwork.DesignCatalog
 import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.DesignSpec
+import com.uuapi.walletcanvas.core.model.LayerSpec
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
- * Design editor: pick a built-in template or import a photo, tune brightness/shade/card name,
- * preview the composed card, then save and apply it to a specific card slot.
- * Design recipes can be copied to / pasted from the clipboard as JSON.
+ * Design editor: template or photo base, brightness/shade/card name, layers, original badge
+ * retention, photo tint, live preview, recipe copy/paste, PNG export and apply to a card slot.
  */
 @Composable
 fun DesignEditorScreen(
     cardKey: String,
     cardLabel: String,
+    artUrl: String,
     slot: String,
     coordinator: ArtworkCoordinator,
     toast: ToastHostState,
@@ -76,6 +87,12 @@ fun DesignEditorScreen(
     var showName by remember { mutableStateOf(true) }
     var cardName by remember { mutableStateOf(cardLabel.take(24)) }
     var accent by remember { mutableStateOf(false) }
+    var preserveOriginal by remember { mutableStateOf(false) }
+    var originalPath by remember { mutableStateOf<String?>(null) }
+    var tintEnabled by remember { mutableStateOf(false) }
+    var tintColor by remember { mutableIntStateOf(0) }
+    var layers by remember { mutableStateOf(listOf<LayerSpec>()) }
+    var selectedLayer by remember { mutableIntStateOf(-1) }
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
 
@@ -84,28 +101,41 @@ fun DesignEditorScreen(
         name = if (cardName.isNotBlank()) cardName else "自定义卡面",
         templateId = if (photoPath != null) "custom" else templateId,
         sourcePath = photoPath,
+        layers = layers,
         brightness = brightness,
         shade = shade,
         showCardName = showName,
         cardName = cardName,
+        preserveOriginalBadge = preserveOriginal && originalPath != null,
+        originalPath = if (preserveOriginal) originalPath else null,
+        tintColor = if (tintEnabled) tintColor else 0,
         accentFromCard = accent,
         updatedAt = updatedAt,
     )
 
+    fun updateLayer(transform: (LayerSpec) -> LayerSpec) {
+        if (selectedLayer !in layers.indices) return
+        layers = layers.mapIndexed { index, layer -> if (index == selectedLayer) transform(layer) else layer }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             scope.launch {
-                val copied = withContext(Dispatchers.IO) {
+                val info = withContext(Dispatchers.IO) {
                     runCatching {
                         val dir = File(context.filesDir, "designs").apply { mkdirs() }
                         val dest = File(dir, "src_${System.currentTimeMillis()}.img")
                         val input = context.contentResolver.openInputStream(uri) ?: error("无法打开图片")
                         input.use { src -> dest.outputStream().use { src.copyTo(it) } }
-                        dest.absolutePath
+                        val color = decodeDominantColor(dest.absolutePath)
+                        dest.absolutePath to color
                     }.getOrNull()
                 }
-                if (copied != null) {
-                    photoPath = copied
+                if (info != null) {
+                    photoPath = info.first
+                    if (info.second != 0) {
+                        tintColor = info.second
+                    }
                     toast.success("照片已导入")
                 } else {
                     toast.error("导入照片失败")
@@ -114,12 +144,43 @@ fun DesignEditorScreen(
         }
     }
 
-    LaunchedEffect(templateId, photoPath, brightness, shade, showName, cardName, accent) {
+    LaunchedEffect(
+        templateId, photoPath, brightness, shade, showName, cardName, accent,
+        preserveOriginal, originalPath, tintEnabled, tintColor, layers,
+    ) {
         val spec = currentSpec("preview", updatedAt = 0L)
         val bitmap = withContext(Dispatchers.IO) {
             runCatching { ArtworkComposer.composeCard(spec, cardKey) }.getOrNull()
         }
         preview = bitmap?.asImageBitmap()
+    }
+
+    fun exportAndShare() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val spec = currentSpec("export_${System.currentTimeMillis()}", System.currentTimeMillis())
+                    val bitmap = ArtworkComposer.composeCard(spec, cardKey)
+                    saveToGallery(context, bitmap)
+                }.getOrNull()
+            }
+            busy = false
+            if (uri != null) {
+                toast.success("已导出到相册")
+                runCatching {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(send, "分享卡面"))
+                }
+            } else {
+                toast.error("导出失败")
+            }
+        }
     }
 
     StyleBottomSheet(title = "编辑卡面 · $cardLabel", onDismissRequest = onDismiss) {
@@ -201,13 +262,128 @@ fun DesignEditorScreen(
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
+                    ApkUiKitText("保留原卡徽标与圆角", role = ApkUiTextRole.ActionLabel)
+                    ApkUiKitText("下载原卡图，保留顶部徽标区域并作为圆角遮罩", role = ApkUiTextRole.Note)
+                }
+                Switch(
+                    checked = preserveOriginal,
+                    onCheckedChange = { enabled ->
+                        if (!enabled) {
+                            preserveOriginal = false
+                        } else {
+                            preserveOriginal = true
+                            scope.launch {
+                                val path = withContext(Dispatchers.IO) {
+                                    val dir = File(context.filesDir, "originals").apply { mkdirs() }
+                                    val dest = File(dir, "$cardKey.img")
+                                    if (downloadToFile(artUrl, dest)) dest.absolutePath else null
+                                }
+                                if (path != null) {
+                                    originalPath = path
+                                    toast.success("已下载原卡图")
+                                } else {
+                                    preserveOriginal = false
+                                    toast.error("下载原卡图失败（可能需要网络或该 URL 已失效）")
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+            if (tintColor != 0) {
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        ApkUiKitText("叠加照片主色", role = ApkUiTextRole.ActionLabel)
+                        ApkUiKitText("提取的主色 #%06X".format(tintColor and 0xFFFFFF), role = ApkUiTextRole.Note)
+                    }
+                    Switch(checked = tintEnabled, onCheckedChange = { tintEnabled = it })
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
                     ApkUiKitText("相似卡防混淆色标", role = ApkUiTextRole.ActionLabel)
                     ApkUiKitText("按卡片自动生成右上角彩色标记，同银行多卡可区分", role = ApkUiTextRole.Note)
                 }
                 Switch(checked = accent, onCheckedChange = { accent = it })
             }
-            Spacer(Modifier.height(12.dp))
 
+            Spacer(Modifier.height(12.dp))
+            ApkUiKitText("图层（${layers.size}）", role = ApkUiTextRole.Note)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = {
+                        layers = layers + LayerSpec(name = "文字", kind = "text", text = "TEXT", x = 0.07f, y = 0.2f, size = 0.07f, color = -1)
+                        selectedLayer = layers.lastIndex
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text("加文字") }
+                OutlinedButton(
+                    onClick = {
+                        layers = layers + LayerSpec(name = "色块", kind = "shape", x = 0.1f, y = 0.75f, color = -1)
+                        selectedLayer = layers.lastIndex
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text("加色块") }
+                OutlinedButton(
+                    onClick = {
+                        layers = layers + LayerSpec(name = "圆点", kind = "dot", x = 0.86f, y = 0.8f, color = -1)
+                        selectedLayer = layers.lastIndex
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text("加圆点") }
+            }
+            layers.forEachIndexed { index, layer ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { selectedLayer = index }) {
+                        Text(
+                            (if (selectedLayer == index) "● " else "○ ") +
+                                "${layer.name.ifBlank { layer.kind }} ${layer.text.take(8)}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        layers = layers.filterIndexed { i, _ -> i != index }
+                        if (selectedLayer == index) selectedLayer = -1
+                        else if (selectedLayer > index) selectedLayer--
+                    }) { Text("删除") }
+                }
+            }
+            if (selectedLayer in layers.indices) {
+                val layer = layers[selectedLayer]
+                ApkUiKitText("X ${"%.2f".format(layer.x)}", role = ApkUiTextRole.Note)
+                Slider(value = layer.x, onValueChange = { v -> updateLayer { it.copy(x = v) } }, valueRange = 0f..1f)
+                ApkUiKitText("Y ${"%.2f".format(layer.y)}", role = ApkUiTextRole.Note)
+                Slider(value = layer.y, onValueChange = { v -> updateLayer { it.copy(y = v) } }, valueRange = 0f..1f)
+                ApkUiKitText("缩放 ${"%.2f".format(layer.scale)}", role = ApkUiTextRole.Note)
+                Slider(value = layer.scale, onValueChange = { v -> updateLayer { it.copy(scale = v) } }, valueRange = 0.3f..3f)
+                ApkUiKitText("透明 ${"%.2f".format(layer.alpha)}", role = ApkUiTextRole.Note)
+                Slider(value = layer.alpha, onValueChange = { v -> updateLayer { it.copy(alpha = v) } }, valueRange = 0f..1f)
+                if (layer.kind == "text") {
+                    OutlinedTextField(
+                        value = layer.text,
+                        onValueChange = { v -> updateLayer { it.copy(text = v.take(24)) } },
+                        label = { Text("图层文字") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    ApkUiKitText("字号 ${"%.2f".format(layer.size)}", role = ApkUiTextRole.Note)
+                    Slider(value = layer.size, onValueChange = { v -> updateLayer { it.copy(size = v) } }, valueRange = 0.03f..0.15f)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        -1 to "白", 0xFF111827.toInt() to "黑", 0xFFEF4444.toInt() to "红",
+                        0xFF3B82F6.toInt() to "蓝", 0xFF22C55E.toInt() to "绿", 0xFFF59E0B.toInt() to "橙",
+                    ).forEach { (color, label) ->
+                        TextButton(onClick = { updateLayer { it.copy(color = color) } }) { Text(label) }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = {
@@ -231,12 +407,19 @@ fun DesignEditorScreen(
                             showName = parsed.showCardName
                             cardName = parsed.cardName
                             accent = parsed.accentFromCard
+                            layers = parsed.layers
+                            selectedLayer = -1
                             toast.success("已导入配方")
                         }
                     },
                     modifier = Modifier.weight(1f),
                 ) { Text("粘贴配方") }
             }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { exportAndShare() },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("导出 PNG 到相册并分享") }
             Spacer(Modifier.height(12.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -273,14 +456,41 @@ private fun recipeToJson(spec: DesignSpec): String = JSONObject().apply {
     put("showCardName", spec.showCardName)
     put("cardName", spec.cardName)
     put("accentFromCard", spec.accentFromCard)
+    put("layers", JSONArray().apply {
+        spec.layers.forEach { l ->
+            put(JSONObject().apply {
+                put("name", l.name); put("kind", l.kind); put("text", l.text)
+                put("x", l.x.toDouble()); put("y", l.y.toDouble()); put("scale", l.scale.toDouble())
+                put("alpha", l.alpha.toDouble()); put("color", l.color); put("size", l.size.toDouble())
+            })
+        }
+    })
 }.toString(2)
 
 private fun recipeFromJson(text: String): DesignSpec {
     val o = JSONObject(text)
+    val layers = mutableListOf<LayerSpec>()
+    o.optJSONArray("layers")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val v = arr.getJSONObject(i)
+            layers += LayerSpec(
+                name = v.optString("name"),
+                kind = v.optString("kind", "shape"),
+                text = v.optString("text", ""),
+                x = v.optDouble("x", 0.0).toFloat(),
+                y = v.optDouble("y", 0.0).toFloat(),
+                scale = v.optDouble("scale", 1.0).toFloat(),
+                alpha = v.optDouble("alpha", 1.0).toFloat(),
+                color = v.optInt("color", -1),
+                size = v.optDouble("size", 0.06).toFloat(),
+            )
+        }
+    }
     return DesignSpec(
         id = "recipe",
         name = "recipe",
         templateId = o.optString("templateId", "violet").takeIf { it in DesignCatalog.ids } ?: "violet",
+        layers = layers,
         brightness = o.optDouble("brightness", 1.0).toFloat().coerceIn(0.5f, 1.5f),
         shade = o.optDouble("shade", 0.0).toFloat().coerceIn(0f, 0.6f),
         showCardName = o.optBoolean("showCardName", true),
@@ -299,4 +509,51 @@ private fun readClipboard(context: Context): String {
     val clip = manager.primaryClip ?: return ""
     if (clip.itemCount == 0) return ""
     return clip.getItemAt(0).coerceToText(context).toString()
+}
+
+private fun downloadToFile(url: String, dest: File): Boolean = runCatching {
+    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 8000
+        readTimeout = 12000
+        instanceFollowRedirects = true
+    }
+    conn.inputStream.use { input -> dest.outputStream().use { input.copyTo(it) } }
+    conn.disconnect()
+    dest.length() > 0
+}.getOrDefault(false)
+
+/** Averages mid-tone pixels of a downscaled copy; returns opaque ARGB or 0 when undecidable. */
+private fun decodeDominantColor(path: String): Int {
+    val bitmap = runCatching { BitmapFactory.decodeFile(path) }.getOrNull() ?: return 0
+    val small = runCatching { Bitmap.createScaledBitmap(bitmap, 24, 24, true) }.getOrNull() ?: bitmap
+    var r = 0L; var g = 0L; var b = 0L; var n = 0L
+    val pixels = IntArray(small.width * small.height)
+    small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+    for (c in pixels) {
+        val a = (c ushr 24) and 0xFF
+        if (a < 128) continue
+        val pr = (c ushr 16) and 0xFF
+        val pg = (c ushr 8) and 0xFF
+        val pb = c and 0xFF
+        val sum = pr + pg + pb
+        if (sum in 90..660) { r += pr; g += pg; b += pb; n++ }
+    }
+    if (n == 0L) return 0
+    val color = android.graphics.Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
+    if (small !== bitmap) small.recycle()
+    bitmap.recycle()
+    return color
+}
+
+private fun saveToGallery(context: Context, bitmap: Bitmap): Uri? {
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, "walletcanvas_${System.currentTimeMillis()}.png")
+        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/WalletCanvas")
+    }
+    val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+    context.contentResolver.openOutputStream(uri)?.use { out ->
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+    } ?: return null
+    return uri
 }

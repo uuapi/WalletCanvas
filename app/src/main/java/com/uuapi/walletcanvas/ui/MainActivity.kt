@@ -92,7 +92,7 @@ private fun WalletCanvasRoot(
         ) {
             PageColumn(Modifier.fillMaxSize()) {
                 when (tab) {
-                    0 -> StatusScreen(bridge, stateStore, revision, ::refresh, toast, onOpenHookSettings = { tab = 3 })
+                    0 -> StatusScreen(bridge, coordinator, stateStore, revision, ::refresh, toast, onOpenHookSettings = { tab = 3 })
                     1 -> CardsScreen(bridge, coordinator, revision, ::refresh, toast)
                     2 -> TimelineScreen(stateStore, revision)
                     3 -> SettingsScreen(

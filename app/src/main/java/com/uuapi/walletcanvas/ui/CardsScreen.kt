@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,8 @@ fun LazyListScope.CardsScreen(
         var selectedCard by remember { mutableStateOf<SeenEntry?>(null) }
         var editorCard by remember { mutableStateOf<SeenEntry?>(null) }
         var slot by remember { mutableStateOf("list") }
+        var query by remember { mutableStateOf("") }
+        var filter by remember { mutableStateOf("all") }
 
         // Composition, PNG compression and `su` writes all run on the IO dispatcher.
         fun runAction(block: () -> ApplyResult) {
@@ -133,7 +136,48 @@ fun LazyListScope.CardsScreen(
                 }
             }
         } else {
-            snap.seen.forEach { entry ->
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text("搜索 URL / 摘要 / 上下文") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("all" to "全部", "mapped" to "已换肤", "raw" to "原图").forEach { (value, label) ->
+                    if (filter == value) {
+                        Button(onClick = { filter = value }, modifier = Modifier.weight(1f)) { Text(label) }
+                    } else {
+                        OutlinedButton(onClick = { filter = value }, modifier = Modifier.weight(1f)) { Text(label) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            val visible = snap.seen.filter { entry ->
+                val card = snap.config.cards[entry.sha256]
+                val mapped = card?.enabled == true && (card.listDesignId != null || card.tapDesignId != null)
+                val matchesFilter = when (filter) {
+                    "mapped" -> mapped
+                    "raw" -> !mapped
+                    else -> true
+                }
+                val q = query.trim().lowercase()
+                val matchesQuery = q.isEmpty() ||
+                    entry.label.lowercase().contains(q) ||
+                    entry.sha256.contains(q) ||
+                    entry.context.lowercase().contains(q) ||
+                    entry.url.lowercase().contains(q)
+                matchesFilter && matchesQuery
+            }
+            if (visible.isEmpty()) {
+                GroupCard {
+                    GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
+                        ApkUiKitText("没有符合筛选条件的卡片", role = ApkUiTextRole.Note)
+                    }
+                }
+            }
+            visible.forEach { entry ->
                 val card = snap.config.cards[entry.sha256]
                 val mapped = card?.enabled == true && (card.listDesignId != null || card.tapDesignId != null)
                 GroupCard {
@@ -231,6 +275,7 @@ fun LazyListScope.CardsScreen(
             DesignEditorScreen(
                 cardKey = card.sha256,
                 cardLabel = card.label,
+                artUrl = card.url,
                 slot = slot,
                 coordinator = coordinator,
                 toast = toast,

@@ -1,5 +1,6 @@
 package com.uuapi.walletcanvas.ui
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,12 +37,17 @@ import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.apkuikit.TopBarTitle
 import com.uuapi.apkuikit.motion.AuroraBackground
 import com.uuapi.apkuikit.theme.StatusLevel
+import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.StatusInfo
 import com.uuapi.walletcanvas.core.model.TimelineKind
 import com.uuapi.walletcanvas.core.root.RootShell
+import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import com.uuapi.walletcanvas.core.state.StateStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,6 +85,7 @@ private fun loadStatusSnapshot(
 
 fun LazyListScope.StatusScreen(
     bridge: BridgeStore,
+    coordinator: ArtworkCoordinator,
     stateStore: StateStore,
     revision: Int,
     onRefresh: () -> Unit,
@@ -84,6 +95,20 @@ fun LazyListScope.StatusScreen(
     item(key = "status") {
         val context = androidx.compose.ui.platform.LocalContext.current
         val snapshot by rememberLoaded(revision) { loadStatusSnapshot(bridge, stateStore, context) }
+        val scope = rememberCoroutineScope()
+        var busy by remember { mutableStateOf(false) }
+        fun runAction(block: () -> ApplyResult) {
+            if (busy) return
+            busy = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching(block).getOrElse { ApplyResult(false, it.message ?: "操作失败") }
+                }
+                busy = false
+                if (result.ok) toast.success(result.message) else toast.error(result.message)
+                onRefresh()
+            }
+        }
 
         Spacer(Modifier.height(16.dp))
         TopBarTitle("WalletCanvas", "Google Wallet 卡面自定义 · libxposed API 102")
@@ -185,6 +210,29 @@ fun LazyListScope.StatusScreen(
         }
         Spacer(Modifier.height(16.dp))
 
+        if (status.suggestedSites.isNotEmpty()) {
+            SectionHeader("推荐位点（来自自动位点调用栈）")
+            GroupCard {
+                status.suggestedSites.forEachIndexed { index, site ->
+                    if (index > 0) RowDivider()
+                    SettingsActionRow(
+                        icon = android.R.drawable.ic_menu_add,
+                        title = "采用 ${site.className.substringAfterLast('.')}#${site.methodName}",
+                        summary = "(${site.parameterTypes.joinToString(",")}) · urlArgIndex=${site.urlArgIndex}",
+                        onClick = { runAction { coordinator.addHookSignatures(listOf(site)) } },
+                    )
+                }
+                RowDivider()
+                SettingsActionRow(
+                    icon = android.R.drawable.ic_menu_agenda,
+                    title = "全部采用（${status.suggestedSites.size} 个）",
+                    summary = "写入 hookSignatures 并重启 Wallet；之后可关闭自动探测开关",
+                    onClick = { runAction { coordinator.addHookSignatures(status.suggestedSites) } },
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+
         SectionHeader("反馈")
         GroupCard {
             SettingsActionRow(
@@ -196,6 +244,23 @@ fun LazyListScope.StatusScreen(
                     stateStore.addEvent(TimelineKind.STATUS, "诊断报告", report)
                     toast.success("诊断报告已记录到时间线")
                     onRefresh()
+                },
+            )
+            RowDivider()
+            SettingsActionRow(
+                icon = android.R.drawable.ic_menu_send,
+                title = "分享诊断报告",
+                summary = "通过系统分享面板发送脱敏报告文本",
+                onClick = {
+                    val report = buildReport(status, config, rootOk, seenCount, snap.walletVersionName)
+                    runCatching {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "WalletCanvas diagnostics")
+                            putExtra(Intent.EXTRA_TEXT, report)
+                        }
+                        context.startActivity(Intent.createChooser(send, "分享诊断报告"))
+                    }
                 },
             )
             RowDivider()
