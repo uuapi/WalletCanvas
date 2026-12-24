@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.1
+
+- 修复写入通道：`su` 写文件改为 stdin 管道（`cat` / `base64 -d`），避免 Linux 单参数 128 KB 上限，并修正卡面 PNG 被写成 Base64 文本的问题。
+- 修复主线程阻塞：状态 / 卡片 / 设置页的 `su` 读取改为 `Dispatchers.IO` 异步加载，套用、还原、保存位点、隐私素卡等写操作全部移出主线程，并加 busy 防重复点击。
+- 优化 Hook 热路径：`resolve()` 缓存 `config.json` 快照（按文件 stamp 失效），同一 URL 的重复观察按 10 分钟冷却合并，`seen.json` 超限自动压缩。
+- 卡身份改用规范化 URL（保留尺寸参数、丢弃 token / 签名）的 sha256，原始 URL 摘要作为兼容回退；签名轮换不再导致映射失效。
+- 修复非 String 参数强制替换风险：`adaptArg` 无法安全适配时保留原参数放行；URL 参数入口未命中时直接调用原方法，不再扫描其余参数。
+- 新增「新卡自动套肤」Hook 侧回退（内置 `builtin_violet` 设计），不依赖 App 常驻；自动位点上下文不参与回退。
+- 新增实验性「自动探测图片加载入口」开关：尝试 Hook Glide / Coil 常见加载入口，免填混淆类名；状态消息区分配置位点与自动位点数量。
+- 单元测试扩充到 7 个用例（`canonicalize`、签名轮换、自动位点去重等）。
+
 ## 0.1.0
 
 - 初始化 WalletCanvas LSPosed 模块工程（包名 `io.github.uuapi.walletcanvas`，libxposed API 102）。

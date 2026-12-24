@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +30,9 @@ import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.walletcanvas.core.model.HookSignatureSpec
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** M0 probe configuration: users supply obfuscated class/method signatures observed in their
  *  Google Wallet build, avoiding hardcoded names that break on every Wallet update. */
@@ -40,14 +44,17 @@ fun HookSignatureScreen(
     onDismiss: () -> Unit,
     onRefresh: () -> Unit,
 ) {
-    val initial = remember { bridge.readConfig().hookSignatures }
-    var drafts by remember { mutableStateOf(initial) }
+    val loaded by rememberLoaded(Unit) { bridge.readConfig().hookSignatures }
+    var drafts by remember { mutableStateOf<List<HookSignatureSpec>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var className by remember { mutableStateOf("") }
     var methodName by remember { mutableStateOf("") }
     var paramTypes by remember { mutableStateOf("java.lang.String") }
     var argIndex by remember { mutableStateOf("0") }
     var replaceMode by remember { mutableStateOf("arg") }
     var invalidIndex by remember { mutableStateOf(false) }
+    val items = drafts ?: loaded.orEmpty()
 
     StyleBottomSheet(title = "卡面入口位点 · M0", onDismissRequest = onDismiss) {
         ApkUiKitText(
@@ -55,18 +62,18 @@ fun HookSignatureScreen(
             role = ApkUiTextRole.Note,
         )
         Spacer(Modifier.height(12.dp))
-        Text("已配置位点（${drafts.size}）", style = MaterialTheme.typography.titleMedium)
+        Text("已配置位点（${items.size}）", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
-        if (drafts.isEmpty()) {
+        if (items.isEmpty()) {
             ApkUiKitText("暂无位点，请先在下方添加", role = ApkUiTextRole.Note)
         } else {
-            drafts.forEachIndexed { index, item ->
+            items.forEachIndexed { index, item ->
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(checked = item.enabled, onCheckedChange = { checked ->
-                        drafts = drafts.toMutableList().also { it[index] = item.copy(enabled = checked) }
+                        drafts = items.toMutableList().also { it[index] = item.copy(enabled = checked) }
                     })
                     Column(Modifier.weight(1f)) {
                         Text(item.className.substringAfterLast('.'), style = MaterialTheme.typography.bodyMedium)
@@ -77,7 +84,7 @@ fun HookSignatureScreen(
                         )
                     }
                     TextButton(onClick = {
-                        drafts = drafts.filterIndexed { i, _ -> i != index }
+                        drafts = items.filterIndexed { i, _ -> i != index }
                     }) { Text("删除") }
                 }
             }
@@ -140,7 +147,7 @@ fun HookSignatureScreen(
                     return@OutlinedButton
                 }
                 val types = paramTypes.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-                drafts = drafts + HookSignatureSpec(
+                drafts = items + HookSignatureSpec(
                     className = className.trim(),
                     methodName = methodName.trim(),
                     parameterTypes = types,
@@ -160,13 +167,22 @@ fun HookSignatureScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("取消") }
             StyleButton(
-                text = "保存并重启 Wallet",
+                text = if (busy) "正在保存…" else "保存并重启 Wallet",
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    val r = coordinator.saveHookSignatures(drafts)
-                    if (r.ok) toast.success(r.message) else toast.error(r.message)
-                    onRefresh()
-                    onDismiss()
+                    if (busy) return@StyleButton
+                    busy = true
+                    val toSave = items
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { coordinator.saveHookSignatures(toSave) }
+                                .getOrElse { com.uuapi.walletcanvas.core.model.ApplyResult(false, it.message ?: "保存失败") }
+                        }
+                        busy = false
+                        if (result.ok) toast.success(result.message) else toast.error(result.message)
+                        onRefresh()
+                        onDismiss()
+                    }
                 },
             )
         }

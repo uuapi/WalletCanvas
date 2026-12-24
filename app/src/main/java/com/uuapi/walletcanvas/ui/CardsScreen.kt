@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,10 +31,20 @@ import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.apkuikit.TopBarTitle
 import com.uuapi.apkuikit.theme.StatusLevel
 import com.uuapi.walletcanvas.core.artwork.DesignCatalog
+import com.uuapi.walletcanvas.core.model.ApplyResult
+import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.model.SeenEntry
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class CardsSnapshot(val seen: List<SeenEntry>, val config: BridgeConfig)
+
+private fun loadCardsSnapshot(bridge: BridgeStore): CardsSnapshot =
+    CardsSnapshot(bridge.readSeen().dedupByKey(), bridge.readConfig())
 
 fun LazyListScope.CardsScreen(
     bridge: BridgeStore,
@@ -43,12 +54,28 @@ fun LazyListScope.CardsScreen(
     toast: ToastHostState,
 ) {
     item(key = "cards") {
-        val seen = remember(revision) { bridge.readSeen().dedupByKey() }
-        val config = remember(revision) { bridge.readConfig() }
+        val snapshot by rememberLoaded(revision) { loadCardsSnapshot(bridge) }
+        val scope = rememberCoroutineScope()
+        var busy by remember { mutableStateOf(false) }
         var selectedCard by remember { mutableStateOf<SeenEntry?>(null) }
 
+        // Composition, PNG compression and `su` writes all run on the IO dispatcher.
+        fun runAction(block: () -> ApplyResult) {
+            if (busy) return
+            busy = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching(block).getOrElse { ApplyResult(false, it.message ?: "操作失败") }
+                }
+                busy = false
+                if (result.ok) toast.success(result.message) else toast.error(result.message)
+                onRefresh()
+            }
+        }
+
         Spacer(Modifier.height(16.dp))
-        TopBarTitle("卡片", "从 Google Wallet 识别到 ${seen.size} 张卡面")
+        val snap = snapshot
+        TopBarTitle("卡片", "从 Google Wallet 识别到 ${snap?.seen?.size ?: 0} 张卡面")
         Spacer(Modifier.height(8.dp))
         SettingsActionRow(
             icon = android.R.drawable.ic_menu_rotate,
@@ -62,15 +89,17 @@ fun LazyListScope.CardsScreen(
             SettingsActionRow(
                 icon = android.R.drawable.ic_menu_gallery,
                 title = "批量套用内置设计",
-                summary = "将同一套 Zeta 设计应用到全部已识别卡片",
+                summary = "将默认设计（violet）应用到全部已识别卡片",
                 onClick = {
-                    var ok = 0
-                    seen.forEach { entry ->
-                        val designId = ensureTemplateDesign(bridge, "violet")
-                        if (coordinator.apply(entry.sha256, designId, slot = "list").ok) ok++
+                    val entries = snap?.seen.orEmpty()
+                    runAction {
+                        var ok = 0
+                        entries.forEach { entry ->
+                            val designId = ensureTemplateDesign(bridge, "violet")
+                            if (coordinator.apply(entry.sha256, designId, slot = "list").ok) ok++
+                        }
+                        ApplyResult(ok > 0, if (ok > 0) "已批量套用 $ok 张卡片" else "没有可套用的卡片")
                     }
-                    toast.success("已批量套用 $ok 张卡片")
-                    onRefresh()
                 },
             )
             RowDivider()
@@ -79,18 +108,21 @@ fun LazyListScope.CardsScreen(
                 title = "一键隐私素卡",
                 summary = "全局切换无徽标、无卡名的统一素卡，再点恢复",
                 onClick = {
-                    val next = if (config.globalMode == "privacy") "normal" else "privacy"
-                    val r = coordinator.setGlobalMode(next)
-                    if (r.ok) toast.success(if (next == "privacy") "已开启隐私素卡" else "已恢复原卡面")
-                    else toast.error(r.message)
-                    onRefresh()
+                    val next = if (snap?.config?.globalMode == "privacy") "normal" else "privacy"
+                    runAction { coordinator.setGlobalMode(next) }
                 },
             )
         }
         Spacer(Modifier.height(16.dp))
 
         SectionHeader("已识别卡片")
-        if (seen.isEmpty()) {
+        if (snap == null) {
+            GroupCard {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
+                    ApkUiKitText("正在读取卡面列表…", role = ApkUiTextRole.Note)
+                }
+            }
+        } else if (snap.seen.isEmpty()) {
             GroupCard {
                 GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
                     ApkUiKitText("还没有识别到卡片", role = ApkUiTextRole.ActionLabel)
@@ -99,8 +131,8 @@ fun LazyListScope.CardsScreen(
                 }
             }
         } else {
-            seen.forEach { entry ->
-                val card = config.cards[entry.sha256]
+            snap.seen.forEach { entry ->
+                val card = snap.config.cards[entry.sha256]
                 GroupCard {
                     GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
                         Row(
@@ -131,11 +163,7 @@ fun LazyListScope.CardsScreen(
                             )
                             if (card?.enabled == true) {
                                 OutlinedButton(
-                                    onClick = {
-                                        val r = coordinator.restore(entry.sha256)
-                                        if (r.ok) toast.success("已还原原图") else toast.error(r.message)
-                                        onRefresh()
-                                    },
+                                    onClick = { runAction { coordinator.restore(entry.sha256) } },
                                     modifier = Modifier.weight(1f),
                                 ) { Text("还原") }
                             }
@@ -154,11 +182,11 @@ fun LazyListScope.CardsScreen(
                 DesignCatalog.ids.forEach { templateId ->
                     Button(
                         onClick = {
-                            val designId = ensureTemplateDesign(bridge, templateId)
-                            val r = coordinator.apply(card.sha256, designId, slot = "list")
-                            if (r.ok) toast.success("已应用 $templateId") else toast.error(r.message)
                             selectedCard = null
-                            onRefresh()
+                            runAction {
+                                val designId = ensureTemplateDesign(bridge, templateId)
+                                coordinator.apply(card.sha256, designId, slot = "list")
+                            }
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(templateId.replaceFirstChar { it.uppercase() }) }

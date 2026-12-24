@@ -1,7 +1,11 @@
 package com.uuapi.walletcanvas.core.discovery
 
+import com.uuapi.walletcanvas.core.model.HookSignatureSpec
+import com.uuapi.walletcanvas.hook.AutoHookSites
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ArtworkKeysTest {
@@ -24,5 +28,56 @@ class ArtworkKeysTest {
         assertEquals(64, a.length)
         assertEquals(a, a.lowercase())
         assertNotEquals(a, b)
+    }
+
+    @Test
+    fun canonicalize_dropsVolatileTokensAndKeepsSizeParams() {
+        assertEquals(
+            "https://example.com/card/a.png?h=200&w=400",
+            ArtworkKeys.canonicalize("https://example.com/card/a.png?w=400&token=abc&h=200&sig=xyz"),
+        )
+    }
+
+    @Test
+    fun canonicalize_returnsBaseUrlWhenNoSizeParams() {
+        assertEquals(
+            "https://example.com/card/a.png",
+            ArtworkKeys.canonicalize("https://example.com/card/a.png?token=1&expires=2"),
+        )
+    }
+
+    @Test
+    fun canonicalize_stripsFragmentAndHandlesPlainUrls() {
+        assertEquals(
+            "https://example.com/card/a.png",
+            ArtworkKeys.canonicalize("https://example.com/card/a.png#frag"),
+        )
+        assertEquals(
+            "https://example.com/card/a.png",
+            ArtworkKeys.canonicalize("https://example.com/card/a.png"),
+        )
+    }
+
+    @Test
+    fun rotatedSignedTokensMapToSameCanonicalCardKey() {
+        val first = "https://example.com/card/a.png?w=400&token=old&sig=1"
+        val second = "https://example.com/card/a.png?w=400&token=new&sig=2"
+        assertNotEquals(ArtworkKeys.sha256(first), ArtworkKeys.sha256(second))
+        assertEquals(
+            ArtworkKeys.sha256(ArtworkKeys.canonicalize(first)),
+            ArtworkKeys.sha256(ArtworkKeys.canonicalize(second)),
+        )
+    }
+
+    @Test
+    fun autoHookSites_areDeduplicatedBySignature() {
+        val manual = HookSignatureSpec(
+            className = "com.bumptech.glide.RequestBuilder",
+            methodName = "load",
+            parameterTypes = listOf("java.lang.String"),
+        )
+        val candidates = AutoHookSites.candidates()
+        assertTrue(candidates.any { AutoHookSites.sameSignature(it, manual) })
+        assertFalse(candidates.any { it.className.isEmpty() || it.methodName.isEmpty() })
     }
 }

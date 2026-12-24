@@ -86,7 +86,7 @@ private fun WalletCanvasRoot(
                     1 -> CardsScreen(bridge, coordinator, revision, ::refresh, toast)
                     2 -> TimelineScreen(stateStore, revision)
                     3 -> SettingsScreen(
-                        bridge, coordinator, stateStore, appearancePrefs,
+                        bridge, coordinator, stateStore, appearancePrefs, revision,
                         onOpenAppearance = { showAppearance = true }, toast, ::refresh,
                     )
                 }

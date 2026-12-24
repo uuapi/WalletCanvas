@@ -1,7 +1,6 @@
 package com.uuapi.walletcanvas.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,10 +10,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,124 +34,151 @@ import com.uuapi.apkuikit.motion.AuroraBackground
 import com.uuapi.apkuikit.theme.StatusLevel
 import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.StatusInfo
+import com.uuapi.walletcanvas.core.model.TimelineKind
 import com.uuapi.walletcanvas.core.root.RootShell
 import com.uuapi.walletcanvas.core.state.BridgeStore
+import com.uuapi.walletcanvas.core.state.StateStore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private data class StatusSnapshot(
+    val status: StatusInfo,
+    val config: BridgeConfig,
+    val rootOk: Boolean,
+    val seenCount: Int,
+)
+
+private fun loadStatusSnapshot(bridge: BridgeStore): StatusSnapshot {
+    val status = bridge.readStatus()
+    val config = bridge.readConfig()
+    val rootOk = RootShell.hasRoot()
+    val seen = bridge.readSeen()
+    return StatusSnapshot(status, config, rootOk, seen.size)
+}
+
 fun LazyListScope.StatusScreen(
     bridge: BridgeStore,
-    stateStore: com.uuapi.walletcanvas.core.state.StateStore,
+    stateStore: StateStore,
     revision: Int,
     onRefresh: () -> Unit,
     toast: ToastHostState,
     onOpenHookSettings: () -> Unit,
 ) {
-    item {
-    val status = bridge.readStatus()
-    val config = bridge.readConfig()
-    val rootOk = RootShell.hasRoot()
-    val seen = bridge.readSeen()
-    val activeCount = config.cards.count { it.value.enabled }
-    val level = when (status.state) {
-        "active" -> StatusLevel.OK
-        "loading" -> StatusLevel.INFO
-        else -> StatusLevel.WARN
-    }
-    val conclusion = when (status.state) {
-        "active" -> "Hook 已挂载，卡面替换生效中"
-        "loading" -> "正在定位 Wallet 卡面入口"
-        "failed" -> "未能挂载卡面入口，请检查 M0 位点配置"
-        else -> "尚未收到 Hook 进程状态，请打开一次 Google Wallet"
-    }
+    item(key = "status") {
+        val snapshot by rememberLoaded(revision) { loadStatusSnapshot(bridge) }
 
-    Spacer(Modifier.height(16.dp))
-    TopBarTitle("WalletCanvas", "Google Wallet 卡面自定义 · libxposed API 102")
-    Spacer(Modifier.height(8.dp))
-    SettingsActionRow(
-        icon = android.R.drawable.ic_menu_rotate,
-        title = "重新检测",
-        summary = "读取最新 Hook 状态与已识别卡面",
-        onClick = onRefresh,
-    )
-    Spacer(Modifier.height(12.dp))
-
-    Box(Modifier.fillMaxWidth().height(168.dp).clip(RoundedCornerShape(24.dp))) {
-        AuroraBackground(Modifier.fillMaxWidth())
-        Box(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.32f)).padding(20.dp)) {
-            Column(Modifier.fillMaxWidth()) {
-                StatusTag(text = "运行诊断", level = level)
-                Spacer(Modifier.height(10.dp))
-                Text(conclusion, style = MaterialTheme.typography.titleLarge, color = Color.White)
-                Spacer(Modifier.height(6.dp))
-                ApkUiKitText(
-                    status.message.ifBlank { "等待 Wallet 进程回报状态" },
-                    role = ApkUiTextRole.Note,
-                    color = Color.White.copy(alpha = 0.85f),
-                )
-            }
-        }
-    }
-    Spacer(Modifier.height(12.dp))
-
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        MetricTile("ROOT", if (rootOk) "可用" else "不可用", rootOk, Modifier.weight(1f))
-        MetricTile("挂载点", "${status.hookSites}", status.hookSites > 0, Modifier.weight(1f))
-    }
-    Spacer(Modifier.height(10.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        MetricTile("已套卡面", "$activeCount", activeCount > 0, Modifier.weight(1f))
-        MetricTile("已识别 URL", "${seen.size}", seen.isNotEmpty(), Modifier.weight(1f))
-    }
-    Spacer(Modifier.height(16.dp))
-
-    SectionHeader("检查项")
-    GroupCard {
-        CheckRow("Root 权限", rootOk, "App 侧写入共享桥与重启 Wallet 所必需")
-        RowDivider()
-        CheckRow("LSPosed 注入", status.state != "idle", status.message.ifBlank { "打开一次 Google Wallet 后自动回报" })
-        RowDivider()
-        CheckRow("卡面入口", status.hookSites > 0, "M0 探针填写 hookSignatures 后生效")
-        RowDivider()
-        CheckRow("Wallet 版本", status.walletVersion.isNotBlank(), status.walletVersion.ifBlank { "未知" })
-    }
-    Spacer(Modifier.height(16.dp))
-
-    SectionHeader("反馈")
-    GroupCard {
+        Spacer(Modifier.height(16.dp))
+        TopBarTitle("WalletCanvas", "Google Wallet 卡面自定义 · libxposed API 102")
+        Spacer(Modifier.height(8.dp))
         SettingsActionRow(
-            icon = android.R.drawable.ic_menu_share,
-            title = "记录诊断报告",
-            summary = "含 root / Hook 状态 / 挂载点 / 最近卡面数量（已脱敏）",
-            onClick = {
-                val report = buildReport(status, config, rootOk, seen.size)
-                stateStore.addEvent(
-                    com.uuapi.walletcanvas.core.model.TimelineKind.STATUS,
-                    "诊断报告", report,
-                )
-                toast.success("诊断报告已记录到时间线")
-                onRefresh()
-            },
-        )
-        RowDivider()
-        SettingsActionRow(
-            icon = android.R.drawable.ic_menu_search,
-            title = "配置 Hook 位点",
-            summary = "M0 探针：为当前 Wallet 版本填写卡面 URL 入口",
-            onClick = onOpenHookSettings,
-        )
-        RowDivider()
-        SettingsActionRow(
-            icon = android.R.drawable.ic_menu_info_details,
-            title = "最近状态更新",
-            summary = if (status.lastUpdate > 0) {
-                formatTime(status.lastUpdate)
-            } else "暂无",
+            icon = android.R.drawable.ic_menu_rotate,
+            title = "重新检测",
+            summary = "读取最新 Hook 状态与已识别卡面",
             onClick = onRefresh,
         )
-    }
-    Spacer(Modifier.height(96.dp))
+        Spacer(Modifier.height(12.dp))
+
+        val snap = snapshot
+        if (snap == null) {
+            GroupCard {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(20.dp)) {
+                    ApkUiKitText("正在读取状态…", role = ApkUiTextRole.Note)
+                }
+            }
+            Spacer(Modifier.height(96.dp))
+            return@item
+        }
+
+        val status = snap.status
+        val config = snap.config
+        val rootOk = snap.rootOk
+        val seenCount = snap.seenCount
+        val activeCount = config.cards.count { it.value.enabled }
+        val level = when (status.state) {
+            "active" -> StatusLevel.OK
+            "loading" -> StatusLevel.INFO
+            else -> StatusLevel.WARN
+        }
+        val conclusion = when (status.state) {
+            "active" -> "Hook 已挂载，卡面替换生效中"
+            "loading" -> "正在定位 Wallet 卡面入口"
+            "failed" -> "未能挂载卡面入口，请检查 M0 位点配置"
+            else -> "尚未收到 Hook 进程状态，请打开一次 Google Wallet"
+        }
+
+        Box(Modifier.fillMaxWidth().height(168.dp).clip(RoundedCornerShape(24.dp))) {
+            AuroraBackground(Modifier.fillMaxWidth())
+            Box(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.32f)).padding(20.dp)) {
+                Column(Modifier.fillMaxWidth()) {
+                    StatusTag(text = "运行诊断", level = level)
+                    Spacer(Modifier.height(10.dp))
+                    Text(conclusion, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                    Spacer(Modifier.height(6.dp))
+                    ApkUiKitText(
+                        status.message.ifBlank { "等待 Wallet 进程回报状态" },
+                        role = ApkUiTextRole.Note,
+                        color = Color.White.copy(alpha = 0.85f),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MetricTile("ROOT", if (rootOk) "可用" else "不可用", rootOk, Modifier.weight(1f))
+            MetricTile("挂载点", "${status.hookSites}", status.hookSites > 0, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MetricTile("已套卡面", "$activeCount", activeCount > 0, Modifier.weight(1f))
+            MetricTile("已识别 URL", "$seenCount", seenCount > 0, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(16.dp))
+
+        SectionHeader("检查项")
+        GroupCard {
+            CheckRow("Root 权限", rootOk, "App 侧写入共享桥与重启 Wallet 所必需")
+            RowDivider()
+            CheckRow("LSPosed 注入", status.state != "idle", status.message.ifBlank { "打开一次 Google Wallet 后自动回报" })
+            RowDivider()
+            CheckRow("卡面入口", status.hookSites > 0, "M0 探针填写 hookSignatures 后生效")
+            RowDivider()
+            CheckRow("Wallet 版本", status.walletVersion.isNotBlank(), status.walletVersion.ifBlank { "未知" })
+        }
+        Spacer(Modifier.height(16.dp))
+
+        SectionHeader("反馈")
+        GroupCard {
+            SettingsActionRow(
+                icon = android.R.drawable.ic_menu_share,
+                title = "记录诊断报告",
+                summary = "含 root / Hook 状态 / 挂载点 / 最近卡面数量（已脱敏）",
+                onClick = {
+                    val report = buildReport(status, config, rootOk, seenCount)
+                    stateStore.addEvent(TimelineKind.STATUS, "诊断报告", report)
+                    toast.success("诊断报告已记录到时间线")
+                    onRefresh()
+                },
+            )
+            RowDivider()
+            SettingsActionRow(
+                icon = android.R.drawable.ic_menu_search,
+                title = "配置 Hook 位点",
+                summary = "M0 探针：为当前 Wallet 版本填写卡面 URL 入口",
+                onClick = onOpenHookSettings,
+            )
+            RowDivider()
+            SettingsActionRow(
+                icon = android.R.drawable.ic_menu_info_details,
+                title = "最近状态更新",
+                summary = if (status.lastUpdate > 0) {
+                    formatTime(status.lastUpdate)
+                } else "暂无",
+                onClick = onRefresh,
+            )
+        }
+        Spacer(Modifier.height(96.dp))
     }
 }
 
@@ -197,5 +225,6 @@ private fun buildReport(
     appendLine("state=${status.state} sites=${status.hookSites} root=$rootOk")
     appendLine("framework=${status.walletVersion}")
     appendLine("cards=${config.cards.size} designs=${config.designs.size} seen=$seenCount")
+    appendLine("autoImageLoaderHook=${config.autoImageLoaderHook}")
     appendLine("message=${status.message}")
 }

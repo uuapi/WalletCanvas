@@ -20,7 +20,11 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
         fun exists(path: String): Boolean
         fun readText(path: String): String?
         fun writeText(path: String, content: String): Boolean
+        /** Writes binary content given as Base64 text (artwork PNG files). */
+        fun writeBase64(path: String, base64: String): Boolean
         fun appendText(path: String, content: String): Boolean
+        /** Cheap change token for cache invalidation; null when the file does not exist. */
+        fun stamp(path: String): String?
     }
 
     class LocalFs : Fs {
@@ -32,12 +36,22 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             f.writeText(content, Charsets.UTF_8)
             true
         }.getOrDefault(false)
+        override fun writeBase64(path: String, base64: String): Boolean = runCatching {
+            val f = File(path)
+            f.parentFile?.mkdirs()
+            f.writeBytes(java.util.Base64.getDecoder().decode(base64))
+            true
+        }.getOrDefault(false)
         override fun appendText(path: String, content: String): Boolean = runCatching {
             val f = File(path)
             f.parentFile?.mkdirs()
             f.appendText(content, Charsets.UTF_8)
             true
         }.getOrDefault(false)
+        override fun stamp(path: String): String? = runCatching {
+            val f = File(path)
+            if (f.isFile) "${f.lastModified()}:${f.length()}" else null
+        }.getOrNull()
     }
 
     class RootFs : Fs {
@@ -47,10 +61,14 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             return if (r.ok) r.stdout else null
         }
         override fun writeText(path: String, content: String): Boolean =
-            RootShell.writeTextBase64(path, content).ok
-        override fun appendText(path: String, content: String): Boolean {
-            val encoded = java.util.Base64.getEncoder().encodeToString(content.toByteArray(Charsets.UTF_8))
-            return RootShell.run("mkdir -p '${path.substringBeforeLast('/')}' && printf '%s' '$encoded' | base64 -d >> '$path'").ok
+            RootShell.writeText(path, content).ok
+        override fun writeBase64(path: String, base64: String): Boolean =
+            RootShell.writeBase64(path, base64).ok
+        override fun appendText(path: String, content: String): Boolean =
+            RootShell.appendText(path, content).ok
+        override fun stamp(path: String): String? {
+            val r = RootShell.run("stat -c '%Y:%s' '$path' 2>/dev/null")
+            return if (r.ok) r.stdout.trim().ifBlank { null } else null
         }
     }
 
@@ -105,10 +123,24 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
     fun writeArtworkBase64(hash: String, base64: String): Boolean =
         writeArtworkRaw("$hash.png", base64)
 
+    /** Artwork payload is Base64 PNG text; it is decoded on write so the .png holds real PNG bytes. */
     fun writeArtworkRaw(fileName: String, base64: String): Boolean =
-        fs.writeText(path("artworks/$fileName"), base64)
+        fs.writeBase64(path("artworks/$fileName"), base64)
 
     fun existsAbsolute(absolutePath: String): Boolean = fs.exists(absolutePath)
+
+    fun configStamp(): String? = fs.stamp(path("config.json"))
+
+    /**
+     * Keeps seen.json bounded: once it holds more than twice [keep] lines it is rewritten to the
+     * newest [keep] entries. Called periodically by the hook process, never on every lookup.
+     */
+    fun compactSeen(keep: Int = 300) {
+        val raw = fs.readText(path("seen.json")) ?: return
+        val lines = raw.lineSequence().filter { it.isNotBlank() }.toList()
+        if (lines.size <= keep * 2) return
+        fs.writeText(path("seen.json"), lines.takeLast(keep).joinToString("\n", postfix = "\n"))
+    }
 
     companion object {
         fun configToJson(c: BridgeConfig): JSONObject = JSONObject().apply {
@@ -116,6 +148,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             put("globalMode", c.globalMode)
             put("activeTheme", c.activeTheme)
             put("autoSkinNewCards", c.autoSkinNewCards)
+            put("autoImageLoaderHook", c.autoImageLoaderHook)
             put("cards", JSONObject().apply {
                 c.cards.forEach { (k, v) -> put(k, JSONObject().apply {
                     put("listDesignId", v.listDesignId)
@@ -140,6 +173,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                     put("urlArgIndex", s.urlArgIndex)
                     put("replaceMode", s.replaceMode)
                     put("enabled", s.enabled)
+                    put("context", s.context)
                 }) }
             })
         }
@@ -184,6 +218,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                         urlArgIndex = v.optInt("urlArgIndex"),
                         replaceMode = v.optString("replaceMode", "arg"),
                         enabled = v.optBoolean("enabled", true),
+                        context = v.optString("context", ""),
                     )
                 }
             }
@@ -194,6 +229,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                 cards = cards,
                 designs = designs,
                 autoSkinNewCards = o.optBoolean("autoSkinNewCards"),
+                autoImageLoaderHook = o.optBoolean("autoImageLoaderHook"),
                 rules = rules,
                 hookSignatures = signatures,
             )

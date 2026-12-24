@@ -9,7 +9,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** Config-driven URL-entry hook installer. Real obfuscated signatures are supplied through
- *  config.json (M0 on-device probe), so Wallet updates need no APK rebuild. */
+ *  config.json (M0 on-device probe), so Wallet updates need no APK rebuild. When
+ *  autoImageLoaderHook is enabled, well-known Glide/Coil entry points are tried as well. */
 object WalletArtHook {
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "walletcanvas-hook").apply { isDaemon = true }
@@ -24,31 +25,48 @@ object WalletArtHook {
             val start = System.nanoTime()
             runCatching {
                 val config = bridge.readConfig()
-                val specs = config.hookSignatures.filter { it.enabled }
-                var installed = 0
-                for (spec in specs) {
+                val manual = config.hookSignatures.filter { it.enabled }
+                val auto = if (config.autoImageLoaderHook) {
+                    AutoHookSites.candidates().filterNot { candidate ->
+                        manual.any { AutoHookSites.sameSignature(it, candidate) }
+                    }
+                } else {
+                    emptyList()
+                }
+                var configured = 0
+                var automatic = 0
+                var lastError: String? = null
+
+                for (spec in manual + auto) {
                     val method = findMethod(classLoader, spec) ?: continue
                     runCatching {
                         base.hook(method).intercept { chain ->
                             intercept(chain, spec, responder)
                         }
-                        installed++
+                        if (spec.context == "auto") automatic++ else configured++
                     }.onFailure { t ->
-                        bridge.writeStatus(StatusInfo(
-                            state = "loading", walletVersion = walletVersion,
-                            hookSites = installed, lastUpdate = System.currentTimeMillis(),
-                            message = "hook ${spec.className}.${spec.methodName}: ${t.message}",
-                        ))
+                        lastError = "${spec.className}.${spec.methodName}: ${t.message}"
                     }
                 }
+
+                val total = configured + automatic
                 val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+                val message = when {
+                    total > 0 -> buildString {
+                        append("已挂载 $total 个卡面入口（配置 $configured · 自动 $automatic，${elapsedMs} ms）")
+                        lastError?.let { append("；部分失败：$it") }
+                    }
+                    config.autoImageLoaderHook ->
+                        "未找到可用卡面入口：请配置 hookSignatures，或确认 Wallet 使用 Glide/Coil"
+                    else ->
+                        "未找到可用卡面入口，请在 M0 探针中填写 hookSignatures"
+                }
                 bridge.writeStatus(StatusInfo(
-                    state = if (installed > 0) "active" else "failed",
+                    state = if (total > 0) "active" else "failed",
                     walletVersion = walletVersion,
-                    hookSites = installed,
+                    hookSites = total,
                     lastUpdate = System.currentTimeMillis(),
-                    message = if (installed > 0) "已挂载 $installed 个卡面入口 ($elapsedMs ms)"
-                    else "未找到可用卡面入口，请在 M0 探针中填写 hookSignatures",
+                    message = message,
                 ))
             }.onFailure { t ->
                 bridge.writeStatus(StatusInfo(
@@ -74,50 +92,55 @@ object WalletArtHook {
         responder: ArtworkResponder,
     ): Any? {
         val args = chain.args.toTypedArray()
+        val context = contextOf(chain, spec)
         if (spec.replaceMode == "result") {
             val original = runCatching { chain.proceed() }.getOrNull()
             val url = original as? String ?: return original
-            return responder.resolve(url, contextOf(chain)) ?: original
+            return responder.resolve(url, context) ?: original
         }
         if (spec.urlArgIndex < args.size) {
             val candidate = args[spec.urlArgIndex]
             val url = asHttpUrl(candidate)
             if (url != null) {
-                val replacement = responder.resolve(url, contextOf(chain))
-                if (replacement != null) {
-                    args[spec.urlArgIndex] = adaptArg(candidate, replacement)
-                    return chain.proceed(args)
-                }
+                val replacement = responder.resolve(url, context)
+                if (replacement == null) return chain.proceed()
+                val adapted = adaptArg(candidate, replacement) ?: return chain.proceed()
+                args[spec.urlArgIndex] = adapted
+                return chain.proceed(args)
             }
         }
-        // Also record URLs seen in any other String argument without changing call semantics.
+        // The configured index was not a URL: scan the remaining arguments, but only replace
+        // when the value can be adapted to the original parameter type.
         args.forEachIndexed { idx, arg ->
             if (idx == spec.urlArgIndex) return@forEachIndexed
             val url = asHttpUrl(arg) ?: return@forEachIndexed
-            val replacement = responder.resolve(url, contextOf(chain))
-            if (replacement != null) {
-                args[idx] = adaptArg(arg, replacement)
-                return chain.proceed(args)
-            }
+            val replacement = responder.resolve(url, context) ?: return@forEachIndexed
+            val adapted = adaptArg(arg, replacement) ?: return@forEachIndexed
+            args[idx] = adapted
+            return chain.proceed(args)
         }
         return chain.proceed()
     }
 
     private fun asHttpUrl(value: Any?): String? = when (value) {
         is String -> value.takeIf { it.startsWith("http") }
-        is CharSequence -> value.toString().takeIf { it.startsWith("http") }
         else -> null
     }
 
-    private fun adaptArg(original: Any?, replacement: String): Any {
+    /**
+     * Converts a replacement file URI to the original parameter type. Returns null when no safe
+     * adaptation exists so the caller passes the original argument through instead of risking a
+     * ClassCastException inside Wallet.
+     */
+    private fun adaptArg(original: Any?, replacement: String): Any? {
         if (original is String) return replacement
-        // Handles GlideUrl-like models exposing a single String constructor.
         val ctor = runCatching { original?.javaClass?.getConstructor(String::class.java) }.getOrNull()
-        if (ctor != null) return runCatching { ctor.newInstance(replacement) }.getOrDefault(replacement)
-        return replacement
+            ?: return null
+        return runCatching { ctor.newInstance(replacement) }.getOrNull()
     }
 
-    private fun contextOf(chain: XposedInterface.Chain): String {
+    private fun contextOf(chain: XposedInterface.Chain, spec: HookSignatureSpec): String {
+        if (spec.context.isNotBlank()) return spec.context
         val name = chain.executable.declaringClass.name
         return when {
             name.contains("quick", true) || name.contains("tap", true) -> "tap"

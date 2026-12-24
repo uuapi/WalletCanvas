@@ -32,6 +32,8 @@
 - [可选功能](#可选功能)
   - [隐私素卡](#隐私素卡)
   - [批量套用与还原](#批量套用与还原)
+  - [新卡自动套肤](#新卡自动套肤)
+  - [自动探测图片加载入口（实验）](#自动探测图片加载入口实验)
   - [M0 位点编辑器](#m0-位点编辑器)
   - [配置快照与 OneShot 兼容出口](#配置快照与-oneshot-兼容出口)
 - [兼容性与降级设计](#兼容性与降级设计)
@@ -59,7 +61,7 @@
 
 之后「状态」页的结论卡会直接给出当前结论与原因：未挂载、未配置位点、未识别到 URL 或已生效，不用翻日志。
 
-> 需要 **Root + LSPosed（libxposed API 102）**。模块不硬编码混淆类名，首次使用必须完成第 2 步的位点配置；Wallet 升级后入口若变化，只需更新位点，无需重装模块。
+> 需要 **Root + LSPosed（libxposed API 102）**。模块不硬编码混淆类名，首次使用必须完成第 2 步的位点配置；Wallet 升级后入口若变化，只需更新位点，无需重装模块。也可以在「设置 → Hook 位点」开启实验性的 **自动探测图片加载入口**，由模块尝试 Hook Glide / Coil 的加载入口，免填混淆类名。
 
 ---
 
@@ -149,8 +151,11 @@ flowchart TB
 ```
 
 - **输出文件名由 `designId` 与 `updatedAt` 决定**：App 侧合成与 Hook 侧查找用同一公式，Hook 进程不需要读取设计参数或位图；
-- **上下文**：`contextOf()` 按声明类名关键字判定——含 `quick` / `tap` 记为 `tap`，含 `cache` 记为 `cache`，其余为 `list`；`tap` 上下文优先使用 `tapDesignId`，未配置时回退 `listDesignId`；
+- **规范化 URL 作为卡身份**：先以 `canonicalize(artUrl)`（仅保留 `w` / `h` / `s` / `sz` / `size` 等尺寸参数，丢弃 token / 签名）的 sha256 查 `cards`，未命中再回退原始 URL 的 sha256 以兼容旧映射——签名 token 轮换不再导致同一张卡被识别成新卡；
+- **热路径缓存**：`resolve()` 按 `config.json` 的修改时间与大小缓存配置快照，仅在文件变化时重读；同一 URL 的重复观察按 10 分钟冷却合并写入 `seen.json`，文件超过 600 行时压缩为最近 300 条；
+- **上下文**：`contextOf()` 优先使用位点自带的 `context` 字段；留空时按声明类名关键字判定——含 `quick` / `tap` 记为 `tap`，含 `cache` 记为 `cache`，其余为 `list`；`tap` 上下文优先使用 `tapDesignId`，未配置时回退 `listDesignId`；
 - **全局模式优先于单卡映射**：隐私素卡在查 `cards` 之前生效，因此已识别和未识别的卡片都会被统一覆盖；
+- **新卡自动套肤**：未命中映射且 `autoSkinNewCards` 开启时，非 `auto` 上下文的位点回退到内置 `builtin_*` 设计（默认 `violet`），不依赖 App 常驻；
 - **任何一步不满足都返回 `null`**，调用原方法，系统保持原行为。
 
 ### Hook 位点矩阵
@@ -159,13 +164,14 @@ flowchart TB
 
 | 位点类型 | `replaceMode` | 匹配条件 | 拦截行为 |
 |---|---|---|---|
-| **URL 参数入口（推荐）** | `arg` | 类名 + 方法名 + 参数类型完全一致；参数类型留空表示不限定 | 取 `urlArgIndex` 指向的实参，若为 `http` 字符串则交给 `resolve()`；命中时替换该实参后调用原方法 |
+| **URL 参数入口（推荐）** | `arg` | 类名 + 方法名 + 参数类型完全一致；参数类型留空表示不限定 | 取 `urlArgIndex` 指向的实参，若为 `http` 字符串则交给 `resolve()`；命中时替换该实参后调用原方法；未命中直接调用原方法，不再扫描其他参数 |
 | **URL 返回值入口** | `result` | 同上 | 先执行原方法，返回值是 `http` 字符串时交给 `resolve()` 替换 |
 | **参数兜底扫描** | `arg` | 同上 | `urlArgIndex` 位置不是 URL 时，扫描其余 `String` 参数，对首个可替换的 URL 做替换 |
+| **自动探测位点（实验）** | `arg` | 开启 `autoImageLoaderHook` 后，尝试 Wallet 类加载器中的 Glide / Coil 加载入口 | 依次尝试 `RequestBuilder#load(String)`、`RequestManager#load(String)`、`RequestBuilder#load(Object)`、`coil(.3).request.ImageRequest$Builder#data(Object)`；与手动位点重复的签名自动跳过，命中后以 `auto` 上下文记录 |
 
-- 参数类型适配：`String` 直接替换；非 `String`（如 `GlideUrl` 一类模型）尝试调用其单 `String` 构造器构造新实例；
+- 参数类型适配：`String` 直接替换；非 `String`（如 `GlideUrl` 一类模型）尝试调用其单 `String` 构造器构造新实例；**无法安全适配时返回原参数放行**，不会把 String 塞进对象参数导致 `ClassCastException`；
 - 找不到类或方法时跳过该位点，不抛异常、不阻塞安装，其余位点继续；
-- 安装结果汇总写入 `status.json`：`active`（至少 1 个位点生效）、`failed`（0 个）、`loading`（安装中）；单个位点安装失败会把原因写进 `message`。
+- 安装结果汇总写入 `status.json`：`active`（至少 1 个位点生效）、`failed`（0 个）、`loading`（安装中）；`message` 形如「已挂载 N 个卡面入口（配置 a · 自动 b，X ms）」，部分位点安装失败会附加失败原因。
 
 ### 图像合成管线
 
@@ -196,13 +202,13 @@ App 与 Wallet 之间不通过 Binder 或广播通信，只通过 Wallet 私有�
 
 | 文件 | 写入方 | 读取方 | 格式 | 用途 |
 |---|---|---|---|---|
-| `config.json` | App（`RootFs`） | Hook（`LocalFs`） | JSON | `globalMode`、`cards`（`listDesignId` / `tapDesignId` / `enabled` / `revision`）、`designs`、`hookSignatures`，以及预留的 `autoSkinNewCards` / `rules` |
-| `seen.json` | Hook（`LocalFs`） | App（`RootFs`） | 每行一条 JSON | `url`、`sha256`、`context`、`seenAt`；App 读取最近 300 条并按 `sha256` 去重 |
+| `config.json` | App（`RootFs`） | Hook（`LocalFs`） | JSON | `globalMode`、`cards`（`listDesignId` / `tapDesignId` / `enabled` / `revision`）、`designs`、`hookSignatures`、`autoSkinNewCards`、`autoImageLoaderHook`，以及预留的 `rules` |
+| `seen.json` | Hook（`LocalFs`） | App（`RootFs`） | 每行一条 JSON | `url`、`sha256`（规范化 URL 摘要）、`context`、`seenAt`；重复观察按 10 分钟冷却合并，超过 600 行压缩为最近 300 条；App 读取最近 300 条并按 `sha256` 去重 |
 | `status.json` | Hook | App | JSON | `state`（`idle` / `loading` / `active` / `failed`）、`walletVersion`、`hookSites`、`lastUpdate`、`message` |
-| `artworks/<hash>.png` | App | Hook / Wallet 图片加载库 | PNG（Base64 传输） | `<hash> = sha256("$designId:${spec.updatedAt}")`；另有 `__privacy.png`、`__demo.png` 两个全局模式资源 |
+| `artworks/<hash>.png` | App | Hook / Wallet 图片加载库 | PNG（Base64 传输、落盘前解码为二进制） | `<hash> = sha256("$designId:${spec.updatedAt}")`；另有 `__privacy.png`、`__demo.png` 两个全局模式资源 |
 
 - `BridgeStore` 是这套协议的唯一实现：Hook 侧用 `LocalFs`，App 侧用 `RootFs`，两侧共用同一份 JSON 序列化与反序列化代码；
-- App 侧通过 `su` 写文件，内容经 Base64 传输（`printf '%s' <base64> | base64 -d > file`），避免 shell 引号与换行损坏；
+- App 侧通过 `su` 写文件，内容经 **stdin 管道**传入子进程（`cat > file` / `base64 -d > file`），既避免 shell 引号与换行损坏，也不受 Linux 单参数 128 KB 上限约束——接入照片或大图后同样可写；
 - `status.json` 在 Hook 安装开始时即写 `loading`，因此 Wallet 冷启动阶段也能在状态页看到进展。
 
 ---
@@ -216,7 +222,9 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 | **状态** | 标题与「重新检测」；`AuroraBackground` 极光结论卡（`StatusTag` + 结论 + 最近一次 `status.message`）；2×2 指标瓦片（ROOT / 挂载点 / 已套卡面 / 已识别 URL）；「检查项」`GroupCard`（Root 权限 / LSPosed 注入 / 卡面入口 / Wallet 版本）；「反馈」`GroupCard`（记录诊断报告 / 配置 Hook 位点 / 最近状态更新） |
 | **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计、一键隐私素卡；已识别卡片列表（URL 尾段标签、`sha256` 前 12 位与 `context`、「已换肤 / 原图」`StatusTag`、「选择卡面 / 还原」）；`StyleBottomSheet` 选择 6 套内置设计 |
 | **时间线** | 「清空本地时间线」；最近事件列表（标题、`TimelineKind` 标签、详情、时间），记录换肤、还原、备份与状态变更，最多保留 200 条 |
-| **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、Hook 位点（卡面入口位点 M0 探针）、自动化（隐私素卡 / 新卡自动套肤 / 自愈巡检）、数据（导出配置备份 / 还原全部原图并卸载，带确认弹窗） |
+| **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、Hook 位点（卡面入口位点 M0 探针、自动探测图片加载入口实验开关）、自动化（隐私素卡 / 新卡自动套肤 / 自愈巡检）、数据（导出配置备份 / 还原全部原图并卸载，带确认弹窗） |
+
+> 所有 `su` 读写（读取状态、合成与写入卡面、重启 Wallet）都在 `Dispatchers.IO` 执行，页面先渲染标题与「正在读取…」占位，完成后再显示数据；连续点击会由 busy 标记拦截，避免重复触发。
 
 **外观与配色**（`StyleBottomSheet`）：设计语言（`ApkUiStyle`：COUI / MIUIX / Mochi / Material）、深浅色（`ColorMode`）、磨砂悬浮底栏、`StyleColorPicker` 主题主色、恢复默认外观（COUI + 跟随系统）。外观设置由 `AppearancePrefs` 持久化，默认即 COUI。
 
@@ -240,6 +248,28 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 每次套用与还原都会写入本地时间线，并触发 `am force-stop` 让 Wallet 下次冷启动时重新加载卡面。
 
+### 新卡自动套肤
+
+「设置 → 自动化 → 新卡自动套肤」开启后，`ArtworkResponder` 在未命中 `cards` 映射且上下文不是 `auto` 时，回退到 `config.designs` 中第一个 `builtin_*` 设计（默认 `builtin_violet`）；开启时若不存在内置设计，协调器会自动创建并发布 `builtin_violet` 的卡面图片。整个回退发生在 Hook 进程内，**不依赖 App 常驻或后台任务**。
+
+> 该回退刻意跳过 `auto` 上下文：实验性的 Glide / Coil 自动位点会看到 Wallet 内所有图片，若不排除会把非卡面图片也替换掉。
+
+### 自动探测图片加载入口（实验）
+
+「设置 → Hook 位点 → 自动探测图片加载入口（实验）」写入 `config.json` 的 `autoImageLoaderHook` 并重启 Wallet。开启后 `WalletArtHook` 在手动位点之外，依次尝试 Wallet 类加载器中的常见图片加载入口：
+
+| 候选位点 | 方法签名 | 说明 |
+|---|---|---|
+| Glide | `com.bumptech.glide.RequestBuilder#load(String)` | 卡面 URL 进入请求构建器的主入口 |
+| Glide | `com.bumptech.glide.RequestManager#load(String)` | `RequestManager` 上的等价入口 |
+| Glide | `com.bumptech.glide.RequestBuilder#load(Object)` | 部分版本经泛型重载进入 |
+| Coil 2 | `coil.request.ImageRequest$Builder#data(Object)` | Coil 2 的模型入口 |
+| Coil 3 | `coil3.request.ImageRequest$Builder#data(Object)` | Coil 3 的模型入口 |
+
+- 只安装实际存在的类与方法；与手动配置签名重复的候选自动跳过；
+- 自动位点以 `context = "auto"` 记录到 `seen.json`，在「卡片」页的条目摘要中可见；
+- **实验性**：自动位点会捕获 Wallet 内所有图片 URL（头像、图标等），`seen.json` 与「卡片」页会出现非卡面条目；映射替换仍只作用于已配置的卡片，未配置时不会改动任何图片（`autoSkinNewCards` 也不作用于 `auto` 上下文）。
+
 ### M0 位点编辑器
 
 入口在「状态 → 配置 Hook 位点」与「设置 → 卡面入口位点（M0 探针）」：
@@ -260,19 +290,21 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 ## 兼容性与降级设计
 
 - **不硬编码混淆名**：Hook 位点完全由配置驱动；类或方法缺失只跳过该位点并记录原因，不影响其他位点，也不改变 Wallet 原行为；
-- **失败不抛给宿主**：安装流程与每个位点的安装均以 `runCatching` 包裹；`resolve()` 的每一层判断失败都返回 `null` 放行原 URL；
+- **失败不抛给宿主**：安装流程与每个位点的安装均以 `runCatching` 包裹；`resolve()` 的每一层判断失败都返回 `null` 放行原 URL；参数无法安全适配时保留原参数；
 - **异步安装**：Hook 安装在单线程守护 executor 中执行，`status.json` 先写 `loading` 再异步更新，不阻塞 Wallet 冷启动；
+- **热路径不做重 I/O**：Hook 侧缓存配置快照（按文件 stamp 失效）、合并重复 `seen` 观察、周期性压缩 `seen.json`；App 侧所有 `su` 读写与图片合成都在 `Dispatchers.IO` 执行；
 - **确定性文件名**：App 合成与 Hook 查找使用同一哈希公式 `sha256("$designId:${updatedAt}")`，Hook 进程无需读取位图或设计参数；
 - **原图不被破坏**：主路径不修改 Wallet 缓存；`OneShotExporter` 覆写前先备份原文件并恢复文件属性；
 - **可回滚**：单卡还原、还原全部原图、位点删除都只改 `config.json` 并重启 Wallet；卸载模块后 Wallet 回到原始 URL 加载。
 
 当前版本的已知边界：
 
-- **M0 阶段需要手动配置位点**：自动位点发现（稳定反射 + DexKit 结构定位）尚未实现，需按 [M0 探针指南](docs/M0-探针指南.md) 为每个 Wallet 版本定位入口；
-- **上下文判定为启发式**：`list` / `tap` 由声明类名关键字推断，不保证覆盖所有版本；
+- **M0 阶段仍以手动位点为主**：已提供实验性的 Glide / Coil 自动探测开关，但基于稳定反射 + DexKit 结构定位的完整自动发现尚未实现；
+- **自动位点会捕获非卡面图片**：实验开关开启后 `seen.json` 与「卡片」页会出现无关条目，尚未做 URL 过滤；
+- **上下文判定仍以启发式为主**：位点可显式指定 `context` 字段，未指定时按声明类名关键字推断，不保证覆盖所有版本；
 - **App 编译路径尚未传入原卡位图**：`ArtworkComposer` 已支持 `original` alpha mask，但 `ArtworkCoordinator.compile()` 当前传 `null`，圆角裁切依赖 Wallet 自身渲染；
 - **图层渲染为骨架**：`LayerSpec` 目前绘制占位圆角块，照片编辑器与真实图层素材尚未接入；
-- **部分设置项为预留开关**：「新卡自动套肤」「自愈巡检」当前只持久化偏好，尚未接入 Hook 或后台行为；
+- **「自愈巡检」为预留开关**：当前只持久化偏好，尚未接入后台校验行为；
 - **配置备份仅写入时间线**：尚未导出为文件；
 - **`OneShotExporter` 未接入界面**：仅作为工程内兼容出口存在。
 
@@ -282,14 +314,14 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 | 项 | 现状 |
 |---|---|
-| 单元测试 | 1 个 JVM 测试类 `ArtworkKeysTest`（2 个用例）：SHA-256 标准向量、不同卡面 URL 的摘要区分 |
-| 静态检查 | CI 运行 `lintDebug`，当前 0 error / 0 warning |
+| 单元测试 | 1 个 JVM 测试类 `ArtworkKeysTest`（7 个用例）：SHA-256 标准向量、不同卡面 URL 的摘要区分、`canonicalize` 丢弃 token 并保留尺寸参数、片段/无参数 URL、签名轮换后规范化键一致、自动位点签名去重 |
+| 静态检查 | CI 运行 `lintDebug`，当前 **0 error / 18 warning**（警告为 KTX 建议、按设计硬编码的 `/data/` 路径与清单 `allowBackup` 提示） |
 | 体积 | R8 + `shrinkResources` 后 Release APK 约 **4.6 MB**（keep 规则只保留 `XposedMain`、`libxposed.**`、`hook.**`） |
 | 产物断言 | CI 在签名前校验 APK 含 `META-INF/xposed/{java_init.list,module.prop,scope.list}` 且 dex 中存在 `com/uuapi/walletcanvas/XposedMain`，防止 R8 裁剪导致「装上但没有任何 Hook」 |
 | 版本号 | 根目录 [`VERSION`](VERSION) 为人工基准：CI 取最新 tag 的版本，`VERSION` 更新则直接使用，否则自动 patch +1；`versionCode` 取最新 tag 的 code + 1；通过 `-PwalletcanvasVersionCode` / `-PwalletcanvasVersionName` 传入 Gradle，本地构建回退 `1` / `dev-local`；release tag 为 `<versionCode>-<versionName>` |
 | 签名 | CI 用 [`uuapi/apkautosign@v1`](https://github.com/uuapi/apkautosign)，密钥只存在于 runner 临时目录；`SIGNING_CERT_SHA256` 指纹不符直接失败 |
 | 发布说明 | `generate_release_notes: true`，按 commit 自动生成；同时上传 `mapping.txt` 与 `SIGNING_INFO.txt` |
-| 代码规模 | 主源码 18 个 Kotlin/Java 文件、约 2200 行，按 `core` / `hook` / `oneshot` / `ui` 分层 |
+| 代码规模 | 主源码 22 个 Kotlin/Java 文件、约 2600 行，按 `core` / `hook` / `oneshot` / `ui` 分层 |
 
 ---
 
@@ -423,9 +455,10 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 | 工作层 | Glide 磁盘缓存覆写（`inotifyd` + journal） | 渲染层 Hook | **URL 加载入口 Hook** |
 | Root | 必需（常驻 / 临时） | 不需要 | App 侧需要（写桥文件、重启 Wallet）；Hook 进程本身不需要 |
 | 卡面来源 | 预写缓存文件 | 渲染替换 | `https://…` → `file://…/artworks/<hash>.png` |
-| 位点适配 | 固定缓存路径 | 自适应发现 | **配置驱动（M0 手动配置）** |
+| 位点适配 | 固定缓存路径 | 自适应发现 | **配置驱动 + 可选 Glide / Coil 自动探测（实验）** |
 | 内置设计 | — | 6 套 + 照片编辑器 | **6 套内置渐变模板** |
 | 列表 / 刷卡双卡面 | — | — | 数据结构与决策已支持（`listDesignId` / `tapDesignId`），界面在 M1 暴露 |
+| 新卡自动套肤 | — | — | **✓（Hook 侧内置设计回退）** |
 | 一键隐私素卡 | — | — | **✓** |
 | 备份 | — | ZIP | 时间线快照（文件导出在 M1） |
 | 界面 | 临时 root 单次版 App | 应用内界面 | **ApkUiKit 0.12.1 四页签（默认 COUI）** |
@@ -436,8 +469,9 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 
 ## 路线图
 
-- [x] **M0（当前 0.1.0）**：libxposed API 102 模块骨架、配置驱动 Hook、四文件桥、唯一决策点与写入口、图像合成骨架、6 套内置设计、隐私素卡、四页签 UI、M0 位点编辑器、CI 自动发版
-- [ ] **M1**：稳定反射 + DexKit 结构定位的自动位点发现；原卡位图接入合成（alpha mask 生效）；照片 / 图层编辑器；配置备份导出为文件；接入「新卡自动套肤」与「自愈巡检」
+- [x] **M0（0.1.0）**：libxposed API 102 模块骨架、配置驱动 Hook、四文件桥、唯一决策点与写入口、图像合成骨架、6 套内置设计、隐私素卡、四页签 UI、M0 位点编辑器、CI 自动发版
+- [x] **0.1.1**：写入通道改为 stdin 管道（修复大图 argv 超限与 PNG 被写成 Base64 文本）、UI 读写全部移出主线程、Hook 热路径配置缓存与 `seen` 去重压缩、规范化 URL 卡身份、新卡自动套肤、Glide / Coil 自动位点实验开关、`adaptArg` 安全放行
+- [ ] **M1**：基于稳定反射 + DexKit 结构定位的完整自动位点发现；原卡位图接入合成（alpha mask 生效）；照片 / 图层编辑器；配置备份导出为文件；接入「自愈巡检」
 - [ ] **M2**：`OneShotExporter` 界面入口；列表 / 刷卡双卡面在界面暴露
 - [ ] **M3**：差异化能力（F1–F9 / U1–U6）：品牌基因保留换肤、新卡自动入包换肤、场景化自动换肤、相似卡防混淆等
 

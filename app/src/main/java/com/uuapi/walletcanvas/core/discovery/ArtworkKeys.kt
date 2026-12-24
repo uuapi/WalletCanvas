@@ -1,12 +1,14 @@
 package com.uuapi.walletcanvas.core.discovery
 
-import android.net.Uri
 import com.uuapi.walletcanvas.core.model.CardKey
 import com.uuapi.walletcanvas.core.model.CardKind
 import java.security.MessageDigest
 
 object ArtworkKeys {
     private const val HEX = "0123456789abcdef"
+
+    /** Query parameters that describe the rendered size rather than the card identity. */
+    private val SIZE_PARAMS = setOf("w", "h", "s", "sz", "size")
 
     fun sha256(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
@@ -18,17 +20,18 @@ object ArtworkKeys {
         }
     }
 
-    /** Retain size-related query parameters only, dropping volatile tokens/timestamps. */
+    /**
+     * Retain size-related query parameters only, dropping volatile tokens/timestamps.
+     * Pure string processing (no android.net.Uri) so it is covered by JVM unit tests.
+     */
     fun canonicalize(url: String): String {
-        val uri = Uri.parse(url) ?: return url
-        val keep = setOf("w", "h", "s", "sz", "size")
-        val builder = uri.buildUpon().clearQuery()
-        uri.queryParameterNames.orEmpty().sorted().forEach { name ->
-            if (name in keep) {
-                uri.getQueryParameters(name).orEmpty().forEach { builder.appendQueryParameter(name, it) }
-            }
-        }
-        return builder.build().toString()
+        val base = url.substringBefore('?').substringBefore('#')
+        val query = url.substringAfter('?', "").substringBefore('#')
+        if (query.isBlank()) return base
+        val kept = query.split('&')
+            .filter { it.isNotBlank() && it.substringBefore('=') in SIZE_PARAMS }
+            .sorted()
+        return if (kept.isEmpty()) base else "$base?${kept.joinToString("&")}"
     }
 
     fun cardKey(url: String): CardKey = CardKey(

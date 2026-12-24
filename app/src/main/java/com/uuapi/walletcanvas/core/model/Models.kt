@@ -58,6 +58,7 @@ data class BridgeConfig(
     val cards: Map<String, CardDesign> = emptyMap(),
     val designs: Map<String, DesignSpec> = emptyMap(),
     val autoSkinNewCards: Boolean = false,
+    val autoImageLoaderHook: Boolean = false,
     val rules: List<SkinRule> = emptyList(),
     val hookSignatures: List<HookSignatureSpec> = emptyList(),
 )
@@ -76,6 +77,8 @@ data class HookSignatureSpec(
     val urlArgIndex: Int = 0,
     val replaceMode: String = "arg", // arg | result
     val enabled: Boolean = true,
+    /** Optional context override ("list" / "tap" / "auto"); blank lets the hook infer it. */
+    val context: String = "",
 )
 
 data class StatusInfo(

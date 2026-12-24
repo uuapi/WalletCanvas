@@ -11,30 +11,86 @@ object RootShell {
 
     data class Result(val ok: Boolean, val stdout: String, val stderr: String)
 
-    fun run(command: String, timeoutSeconds: Long = 15): Result {
+    /**
+     * Runs a command through `su -c`.
+     *
+     * [stdin] is fed through the process pipe instead of being embedded in the command line:
+     * Linux limits a single argv entry to 128 KB, and a base64-encoded card PNG easily exceeds
+     * that. stdout/stderr are drained on separate threads so a chatty child process cannot
+     * deadlock while we are still writing stdin.
+     */
+    fun run(command: String, timeoutSeconds: Long = 15, stdin: ByteArray? = null): Result {
         return try {
             val process = ProcessBuilder("su", "-c", command)
                 .redirectErrorStream(false)
                 .start()
-            val stdout = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
-            val stderr = BufferedReader(InputStreamReader(process.errorStream)).use { it.readText() }
+            val stdout = StringBuilder()
+            val stderr = StringBuilder()
+            val outReader = Thread({ drain(process.inputStream, stdout) }, "walletcanvas-out").apply {
+                isDaemon = true
+                start()
+            }
+            val errReader = Thread({ drain(process.errorStream, stderr) }, "walletcanvas-err").apply {
+                isDaemon = true
+                start()
+            }
+            val writer = if (stdin != null) {
+                Thread({
+                    runCatching {
+                        process.outputStream.use { stream ->
+                            stream.write(stdin)
+                            stream.flush()
+                        }
+                    }
+                }, "walletcanvas-in").apply {
+                    isDaemon = true
+                    start()
+                }
+            } else {
+                runCatching { process.outputStream.close() }
+                null
+            }
             val done = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
             if (!done) {
                 process.destroyForcibly()
-                Result(false, stdout, "timeout after ${timeoutSeconds}s")
+                Result(false, stdout.toString(), "timeout after ${timeoutSeconds}s")
             } else {
-                Result(process.exitValue() == 0, stdout, stderr)
+                outReader.join(1000)
+                errReader.join(1000)
+                writer?.join(1000)
+                Result(process.exitValue() == 0, stdout.toString(), stderr.toString())
             }
         } catch (t: Throwable) {
             Result(false, "", t.message ?: t.toString())
         }
     }
 
-    /** Writes UTF-8 text through base64 to avoid shell quoting and newline corruption. */
-    fun writeTextBase64(path: String, content: String): Result {
-        val encoded = java.util.Base64.getEncoder().encodeToString(content.toByteArray(Charsets.UTF_8))
-        return run("mkdir -p '${path.substringBeforeLast('/')}' && printf '%s' '$encoded' | base64 -d > '$path'")
+    private fun drain(stream: java.io.InputStream, sink: StringBuilder) {
+        runCatching {
+            BufferedReader(InputStreamReader(stream)).use { reader ->
+                val buffer = CharArray(4096)
+                while (true) {
+                    val read = reader.read(buffer)
+                    if (read < 0) break
+                    synchronized(sink) { sink.append(buffer, 0, read) }
+                }
+            }
+        }
     }
+
+    /** Writes UTF-8 text by piping it to `cat > path`; no shell quoting or argv size limit. */
+    fun writeText(path: String, content: String): Result =
+        run("mkdir -p '${path.substringBeforeLast('/')}' && cat > '$path'", stdin = content.toByteArray(Charsets.UTF_8))
+
+    /** Decodes Base64 on the device and writes binary bytes; used for artwork PNG files. */
+    fun writeBase64(path: String, base64: String): Result =
+        run(
+            "mkdir -p '${path.substringBeforeLast('/')}' && base64 -d > '$path'",
+            stdin = base64.toByteArray(Charsets.US_ASCII),
+        )
+
+    fun appendText(path: String, content: String): Result =
+        run("mkdir -p '${path.substringBeforeLast('/')}' && cat >> '$path'", stdin = content.toByteArray(Charsets.UTF_8))
 
     fun forceStopWallet(): Result = run("am force-stop $WALLET_PACKAGE")
 

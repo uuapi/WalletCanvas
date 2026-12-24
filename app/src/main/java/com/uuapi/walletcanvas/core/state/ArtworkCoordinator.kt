@@ -85,6 +85,56 @@ class ArtworkCoordinator(
         ApplyResult(true, "已保存位点并重启 Wallet")
     }
 
+    /** Toggles the experimental Glide/Coil auto-detection hook; takes effect after Wallet restarts. */
+    fun setAutoImageLoaderHook(enabled: Boolean): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        if (!bridge.writeConfig(config.copy(autoImageLoaderHook = enabled))) {
+            return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        }
+        RootShell.forceStopWallet()
+        state.addEvent(
+            TimelineKind.STATUS,
+            if (enabled) "已开启自动图片加载入口探测" else "已关闭自动图片加载入口探测",
+        )
+        ApplyResult(true, if (enabled) "已开启，正在重启 Wallet" else "已关闭，正在重启 Wallet")
+    }
+
+    /**
+     * Enables the hook-side fallback that applies the built-in violet design to any card without
+     * an explicit mapping. Ensures the built-in design exists so the hook can find its artwork.
+     */
+    fun setAutoSkinNewCards(enabled: Boolean): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        var next = config.copy(autoSkinNewCards = enabled)
+        if (enabled && next.designs.keys.none { it.startsWith("builtin_") }) {
+            val fallback = DesignSpec(
+                id = BUILTIN_FALLBACK_ID,
+                name = "Violet",
+                templateId = "violet",
+                sourcePath = null,
+            )
+            next = next.copy(designs = next.designs + (fallback.id to fallback))
+        }
+        if (!bridge.writeConfig(next)) {
+            return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        }
+        if (enabled) {
+            next.designs[BUILTIN_FALLBACK_ID]?.let { fallback ->
+                val hash = ArtworkKeys.sha256("${fallback.id}:${fallback.updatedAt}")
+                if (!bridge.existsAbsolute("${RootShell.BRIDGE_DIR}/artworks/$hash.png")) {
+                    publishArtwork(fallback)
+                }
+            }
+        }
+        state.autoSkinNewCards = enabled
+        RootShell.forceStopWallet()
+        state.addEvent(
+            TimelineKind.STATUS,
+            if (enabled) "已开启新卡自动套肤" else "已关闭新卡自动套肤",
+        )
+        ApplyResult(true, if (enabled) "已开启，正在重启 Wallet" else "已关闭，正在重启 Wallet")
+    }
+
     private fun writeSpecialArtwork(mode: String) {
         val bmp = Bitmap.createBitmap(
             ArtworkComposer.DEFAULT_WIDTH, ArtworkComposer.DEFAULT_HEIGHT, Bitmap.Config.ARGB_8888,
@@ -106,6 +156,16 @@ class ArtworkCoordinator(
         bridge.writeArtworkRaw("__$mode.png", Base64.getEncoder().encodeToString(bytes))
     }
 
+    private fun publishArtwork(spec: DesignSpec): Boolean {
+        val compiled = compile(spec)
+        val hash = ArtworkKeys.sha256("${spec.id}:${spec.updatedAt}")
+        val bytes = ByteArrayOutputStream().use { out ->
+            compiled.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        }
+        return bridge.writeArtworkBase64(hash, Base64.getEncoder().encodeToString(bytes))
+    }
+
     private fun compile(spec: DesignSpec): Bitmap {
         // Base image is always reloaded from sourcePath; never compile from a previous output.
         return ArtworkComposer.compose(spec, original = null, namePainter = { canvas, rect ->
@@ -118,5 +178,9 @@ class ArtworkCoordinator(
                 canvas.drawText(spec.cardName, rect.width() * 0.07f, rect.height() * 0.88f, paint)
             }
         })
+    }
+
+    companion object {
+        const val BUILTIN_FALLBACK_ID = "builtin_violet"
     }
 }
