@@ -47,14 +47,30 @@ private data class StatusSnapshot(
     val config: BridgeConfig,
     val rootOk: Boolean,
     val seenCount: Int,
+    val walletVersionName: String?,
+    val previousWalletVersion: String?,
+    val walletUpdateWarning: Boolean,
 )
 
-private fun loadStatusSnapshot(bridge: BridgeStore): StatusSnapshot {
+private fun loadStatusSnapshot(
+    bridge: BridgeStore,
+    stateStore: StateStore,
+    context: android.content.Context,
+): StatusSnapshot {
     val status = bridge.readStatus()
     val config = bridge.readConfig()
     val rootOk = RootShell.hasRoot()
     val seen = bridge.readSeen()
-    return StatusSnapshot(status, config, rootOk, seen.size)
+    val walletVersionName = runCatching {
+        context.packageManager.getPackageInfo(RootShell.WALLET_PACKAGE, 0).versionName
+    }.getOrNull()
+    val previous = stateStore.activeWalletVersion
+    if (status.state == "active" && !walletVersionName.isNullOrBlank()) {
+        stateStore.activeWalletVersion = walletVersionName
+    }
+    val updateWarning = !walletVersionName.isNullOrBlank() &&
+        previous != null && previous != walletVersionName && status.hookSites == 0
+    return StatusSnapshot(status, config, rootOk, seen.size, walletVersionName, previous, updateWarning)
 }
 
 fun LazyListScope.StatusScreen(
@@ -66,7 +82,8 @@ fun LazyListScope.StatusScreen(
     onOpenHookSettings: () -> Unit,
 ) {
     item(key = "status") {
-        val snapshot by rememberLoaded(revision) { loadStatusSnapshot(bridge) }
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val snapshot by rememberLoaded(revision) { loadStatusSnapshot(bridge, stateStore, context) }
 
         Spacer(Modifier.height(16.dp))
         TopBarTitle("WalletCanvas", "Google Wallet 卡面自定义 · libxposed API 102")
@@ -95,15 +112,18 @@ fun LazyListScope.StatusScreen(
         val rootOk = snap.rootOk
         val seenCount = snap.seenCount
         val activeCount = config.cards.count { it.value.enabled }
-        val level = when (status.state) {
-            "active" -> StatusLevel.OK
-            "loading" -> StatusLevel.INFO
+        val level = when {
+            snap.walletUpdateWarning -> StatusLevel.WARN
+            status.state == "active" -> StatusLevel.OK
+            status.state == "loading" -> StatusLevel.INFO
             else -> StatusLevel.WARN
         }
-        val conclusion = when (status.state) {
-            "active" -> "Hook 已挂载，卡面替换生效中"
-            "loading" -> "正在定位 Wallet 卡面入口"
-            "failed" -> "未能挂载卡面入口，请检查 M0 位点配置"
+        val conclusion = when {
+            snap.walletUpdateWarning ->
+                "Google Wallet 已更新（${snap.previousWalletVersion} → ${snap.walletVersionName}），请重新配置位点"
+            status.state == "active" -> "Hook 已挂载，卡面替换生效中"
+            status.state == "loading" -> "正在定位 Wallet 卡面入口"
+            status.state == "failed" -> "未能挂载卡面入口，请检查 M0 位点配置"
             else -> "尚未收到 Hook 进程状态，请打开一次 Google Wallet"
         }
 
@@ -144,7 +164,24 @@ fun LazyListScope.StatusScreen(
             RowDivider()
             CheckRow("卡面入口", status.hookSites > 0, "M0 探针填写 hookSignatures 后生效")
             RowDivider()
-            CheckRow("Wallet 版本", status.walletVersion.isNotBlank(), status.walletVersion.ifBlank { "未知" })
+            CheckRow(
+                "替换命中",
+                status.hitCount > 0,
+                "解析 ${status.resolveCount} 次 · 命中 ${status.hitCount} 次" +
+                    if (status.lastResolve.isNotBlank()) " · 最近 ${status.lastResolve.take(48)}" else "",
+            )
+            RowDivider()
+            CheckRow(
+                "Wallet 版本",
+                !snap.walletUpdateWarning,
+                when {
+                    snap.walletUpdateWarning ->
+                        "已从 ${snap.previousWalletVersion} 更新到 ${snap.walletVersionName}，旧位点可能失效"
+                    !snap.walletVersionName.isNullOrBlank() -> "已安装 ${snap.walletVersionName}"
+                    status.walletVersion.isNotBlank() -> status.walletVersion
+                    else -> "未知"
+                },
+            )
         }
         Spacer(Modifier.height(16.dp))
 
@@ -155,7 +192,7 @@ fun LazyListScope.StatusScreen(
                 title = "记录诊断报告",
                 summary = "含 root / Hook 状态 / 挂载点 / 最近卡面数量（已脱敏）",
                 onClick = {
-                    val report = buildReport(status, config, rootOk, seenCount)
+                    val report = buildReport(status, config, rootOk, seenCount, snap.walletVersionName)
                     stateStore.addEvent(TimelineKind.STATUS, "诊断报告", report)
                     toast.success("诊断报告已记录到时间线")
                     onRefresh()
@@ -220,10 +257,12 @@ private fun buildReport(
     config: BridgeConfig,
     rootOk: Boolean,
     seenCount: Int,
+    walletVersionName: String?,
 ): String = buildString {
     appendLine("WalletCanvas diagnostics")
     appendLine("state=${status.state} sites=${status.hookSites} root=$rootOk")
-    appendLine("framework=${status.walletVersion}")
+    appendLine("framework=${status.walletVersion} wallet=${walletVersionName ?: "unknown"}")
+    appendLine("resolve=${status.resolveCount} hit=${status.hitCount} last=${status.lastResolve}")
     appendLine("cards=${config.cards.size} designs=${config.designs.size} seen=$seenCount")
     appendLine("autoImageLoaderHook=${config.autoImageLoaderHook}")
     appendLine("message=${status.message}")

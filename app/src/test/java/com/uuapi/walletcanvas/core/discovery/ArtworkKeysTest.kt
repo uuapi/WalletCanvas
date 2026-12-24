@@ -70,6 +70,25 @@ class ArtworkKeysTest {
     }
 
     @Test
+    fun artworkHash_isStableWithoutAccentAndVariesPerCardWithAccent() {
+        val plainA = ArtworkKeys.artworkHash("builtin_violet", 100L, "cardA", accentFromCard = false)
+        val plainB = ArtworkKeys.artworkHash("builtin_violet", 100L, "cardB", accentFromCard = false)
+        assertEquals(plainA, plainB)
+
+        val accentA = ArtworkKeys.artworkHash("builtin_violet", 100L, "cardA", accentFromCard = true)
+        val accentB = ArtworkKeys.artworkHash("builtin_violet", 100L, "cardB", accentFromCard = true)
+        assertNotEquals(accentA, accentB)
+        assertNotEquals(plainA, accentA)
+    }
+
+    @Test
+    fun artworkHash_changesWhenDesignIsUpdated() {
+        val first = ArtworkKeys.artworkHash("custom_1", 100L)
+        val second = ArtworkKeys.artworkHash("custom_1", 200L)
+        assertNotEquals(first, second)
+    }
+
+    @Test
     fun autoHookSites_areDeduplicatedBySignature() {
         val manual = HookSignatureSpec(
             className = "com.bumptech.glide.RequestBuilder",

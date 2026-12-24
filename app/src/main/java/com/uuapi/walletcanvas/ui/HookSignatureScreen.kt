@@ -53,6 +53,7 @@ fun HookSignatureScreen(
     var paramTypes by remember { mutableStateOf("java.lang.String") }
     var argIndex by remember { mutableStateOf("0") }
     var replaceMode by remember { mutableStateOf("arg") }
+    var contextValue by remember { mutableStateOf("") }
     var invalidIndex by remember { mutableStateOf(false) }
     val items = drafts ?: loaded.orEmpty()
 
@@ -78,7 +79,8 @@ fun HookSignatureScreen(
                     Column(Modifier.weight(1f)) {
                         Text(item.className.substringAfterLast('.'), style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "${item.methodName}(${item.parameterTypes.joinToString(",")}) · ${item.replaceMode}#${item.urlArgIndex}",
+                            "${item.methodName}(${item.parameterTypes.joinToString(",")}) · ${item.replaceMode}#${item.urlArgIndex}" +
+                                if (item.context.isNotBlank()) " · ${item.context}" else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -134,6 +136,14 @@ fun HookSignatureScreen(
                 modifier = Modifier.weight(1f),
             )
         }
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            value = contextValue,
+            onValueChange = { contextValue = it.trim().lowercase() },
+            label = { Text("上下文（留空自动 / list / tap / auto）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
         Spacer(Modifier.height(8.dp))
         OutlinedButton(
             onClick = {
@@ -154,12 +164,14 @@ fun HookSignatureScreen(
                     urlArgIndex = index,
                     replaceMode = if (replaceMode == "result") "result" else "arg",
                     enabled = true,
+                    context = contextValue,
                 )
                 className = ""
                 methodName = ""
                 paramTypes = "java.lang.String"
                 argIndex = "0"
                 replaceMode = "arg"
+                contextValue = ""
             },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("添加到列表") }

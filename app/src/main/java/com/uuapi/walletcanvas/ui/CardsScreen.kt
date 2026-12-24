@@ -58,6 +58,8 @@ fun LazyListScope.CardsScreen(
         val scope = rememberCoroutineScope()
         var busy by remember { mutableStateOf(false) }
         var selectedCard by remember { mutableStateOf<SeenEntry?>(null) }
+        var editorCard by remember { mutableStateOf<SeenEntry?>(null) }
+        var slot by remember { mutableStateOf("list") }
 
         // Composition, PNG compression and `su` writes all run on the IO dispatcher.
         fun runAction(block: () -> ApplyResult) {
@@ -89,7 +91,7 @@ fun LazyListScope.CardsScreen(
             SettingsActionRow(
                 icon = android.R.drawable.ic_menu_gallery,
                 title = "批量套用内置设计",
-                summary = "将默认设计（violet）应用到全部已识别卡片",
+                summary = "将默认设计（violet）应用到全部已识别卡片的列表卡面",
                 onClick = {
                     val entries = snap?.seen.orEmpty()
                     runAction {
@@ -133,6 +135,7 @@ fun LazyListScope.CardsScreen(
         } else {
             snap.seen.forEach { entry ->
                 val card = snap.config.cards[entry.sha256]
+                val mapped = card?.enabled == true && (card.listDesignId != null || card.tapDesignId != null)
                 GroupCard {
                     GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
                         Row(
@@ -146,12 +149,19 @@ fun LazyListScope.CardsScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             StatusTag(
-                                text = if (card?.enabled == true) "已换肤" else "原图",
-                                level = if (card?.enabled == true) StatusLevel.OK else StatusLevel.INFO,
+                                text = if (mapped) "已换肤" else "原图",
+                                level = if (mapped) StatusLevel.OK else StatusLevel.INFO,
                             )
                         }
                         Spacer(Modifier.height(2.dp))
-                        ApkUiKitText("${entry.sha256.take(12)}… · ${entry.context}", role = ApkUiTextRole.Note)
+                        val slots = buildString {
+                            card?.listDesignId?.let { append("列表 ").append(it.removePrefix("builtin_")).append("  ") }
+                            card?.tapDesignId?.let { append("刷卡 ").append(it.removePrefix("builtin_")).append("  ") }
+                        }.trim()
+                        ApkUiKitText(
+                            "${entry.sha256.take(12)}… · ${entry.context}" + if (slots.isNotBlank()) " · $slots" else "",
+                            role = ApkUiTextRole.Note,
+                        )
                     }
                     RowDivider()
                     GroupBlock(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -177,7 +187,20 @@ fun LazyListScope.CardsScreen(
 
         selectedCard?.let { card ->
             StyleBottomSheet(title = "为 ${card.label} 选择卡面", onDismissRequest = { selectedCard = null }) {
-                ApkUiKitText("内置 Zeta 设计", role = ApkUiTextRole.Note)
+                ApkUiKitText("应用到哪个槽位", role = ApkUiTextRole.Note)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("list" to "列表", "tap" to "刷卡", "both" to "两者").forEach { (value, label) ->
+                        val selected = slot == value
+                        if (selected) {
+                            Button(onClick = { slot = value }, modifier = Modifier.weight(1f)) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = { slot = value }, modifier = Modifier.weight(1f)) { Text(label) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                ApkUiKitText("内置设计（Zeta 模板）", role = ApkUiTextRole.Note)
                 Spacer(Modifier.height(8.dp))
                 DesignCatalog.ids.forEach { templateId ->
                     Button(
@@ -185,15 +208,35 @@ fun LazyListScope.CardsScreen(
                             selectedCard = null
                             runAction {
                                 val designId = ensureTemplateDesign(bridge, templateId)
-                                coordinator.apply(card.sha256, designId, slot = "list")
+                                coordinator.apply(card.sha256, designId, slot = slot)
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(templateId.replaceFirstChar { it.uppercase() }) }
                     Spacer(Modifier.height(6.dp))
                 }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        selectedCard = null
+                        editorCard = card
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("自定义设计（照片 / 亮度 / 卡名 / 色标）") }
                 Spacer(Modifier.height(12.dp))
             }
+        }
+
+        editorCard?.let { card ->
+            DesignEditorScreen(
+                cardKey = card.sha256,
+                cardLabel = card.label,
+                slot = slot,
+                coordinator = coordinator,
+                toast = toast,
+                onDismiss = { editorCard = null },
+                onRefresh = onRefresh,
+            )
         }
     }
 }

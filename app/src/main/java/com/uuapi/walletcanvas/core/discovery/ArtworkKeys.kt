@@ -40,6 +40,21 @@ object ArtworkKeys {
         kind = guessKind(url),
     )
 
+    /**
+     * Deterministic artwork file name shared by the app (which composes the PNG) and the hook
+     * (which looks it up). When [accentFromCard] is set the card key is mixed in so every card
+     * gets its own accent-marked variant; otherwise the hash depends only on the design.
+     */
+    fun artworkHash(
+        designId: String,
+        updatedAt: Long,
+        cardKey: String? = null,
+        accentFromCard: Boolean = false,
+    ): String {
+        val suffix = if (accentFromCard && !cardKey.isNullOrBlank()) ":$cardKey" else ""
+        return sha256("$designId:$updatedAt$suffix")
+    }
+
     private fun guessKind(url: String): CardKind = when {
         url.contains("transit", true) || url.contains("ipass", true) || url.contains("octopus", true) -> CardKind.TRANSIT
         url.contains("ticket", true) || url.contains("boarding", true) || url.contains("event", true) -> CardKind.PASS

@@ -146,10 +146,22 @@ fun LazyListScope.SettingsScreen(
             RowDivider()
             SettingsSwitchRow(
                 icon = android.R.drawable.ic_menu_rotate,
-                title = "自愈巡检",
-                summary = "校验挂载状态与编译图完整性（后续后台任务）",
+                title = "自愈巡检（打开应用时自动执行）",
+                summary = "校验卡面图片是否完整，缺失时按设计重新生成",
                 checked = stateStore.autoRestoreWatchdog,
             ) { stateStore.autoRestoreWatchdog = it }
+        }
+        Spacer(Modifier.height(16.dp))
+        SectionHeader("场景规则")
+        GroupCard {
+            SettingsSwitchRow(
+                icon = android.R.drawable.ic_menu_view,
+                title = "深色自动换肤",
+                summary = "系统夜间模式时全部卡片切换为内置 Midnight 设计（由 Hook 进程判定）",
+                checked = config.rules.any { it.trigger == "dark_mode" && it.enabled },
+            ) { enabled ->
+                runAction { coordinator.setDarkModeRule(enabled) }
+            }
         }
         Spacer(Modifier.height(16.dp))
         SectionHeader("数据")
@@ -165,6 +177,13 @@ fun LazyListScope.SettingsScreen(
                         ApplyResult(true, "配置快照已记录到时间线")
                     }
                 },
+            )
+            RowDivider()
+            SettingsActionRow(
+                icon = android.R.drawable.ic_menu_manage,
+                title = "立即执行自愈巡检",
+                summary = "检查已引用卡面图片是否缺失，并重新生成",
+                onClick = { runAction { coordinator.selfHeal() } },
             )
             RowDivider()
             SettingsActionRow(

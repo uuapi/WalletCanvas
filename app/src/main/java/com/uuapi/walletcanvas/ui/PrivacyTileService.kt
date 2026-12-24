@@ -1,0 +1,54 @@
+package com.uuapi.walletcanvas.ui
+
+import android.os.Handler
+import android.os.Looper
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
+import com.uuapi.walletcanvas.R
+import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
+import com.uuapi.walletcanvas.core.state.BridgeStore
+import com.uuapi.walletcanvas.core.state.StateStore
+import java.util.concurrent.Executors
+
+/**
+ * Quick Settings tile: one tap toggles the global privacy card mode (and restarts Wallet).
+ * Root work runs on a single background thread; tile updates are posted back to the main looper.
+ */
+class PrivacyTileService : TileService() {
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "walletcanvas-tile").apply { isDaemon = true }
+    }
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun onStartListening() {
+        super.onStartListening()
+        executor.execute {
+            val privacy = runCatching {
+                BridgeStore(BridgeStore.RootFs()).readConfig().globalMode == "privacy"
+            }.getOrDefault(false)
+            render(privacy)
+        }
+    }
+
+    override fun onClick() {
+        super.onClick()
+        executor.execute {
+            runCatching {
+                val bridge = BridgeStore(BridgeStore.RootFs())
+                val coordinator = ArtworkCoordinator(bridge, StateStore(applicationContext))
+                val next = if (bridge.readConfig().globalMode == "privacy") "normal" else "privacy"
+                val result = coordinator.setGlobalMode(next)
+                if (result.ok) render(next == "privacy")
+            }
+        }
+    }
+
+    private fun render(privacy: Boolean) {
+        mainHandler.post {
+            val tile = qsTile ?: return@post
+            tile.state = if (privacy) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            tile.label = getString(if (privacy) R.string.tile_privacy_on else R.string.tile_privacy_off)
+            tile.updateTile()
+        }
+    }
+}

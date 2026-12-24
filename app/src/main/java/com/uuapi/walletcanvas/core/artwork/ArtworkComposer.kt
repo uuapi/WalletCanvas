@@ -81,10 +81,29 @@ object ArtworkComposer {
     const val DEFAULT_WIDTH = 1032
     const val DEFAULT_HEIGHT = 812
 
+    /** Shared entry for the coordinator and the in-app editor preview: spec (+ card key for the
+     *  accent mark) in, card bitmap out. */
+    fun composeCard(spec: DesignSpec, cardKey: String? = null): Bitmap = compose(
+        spec = spec,
+        original = null,
+        accentSeed = if (spec.accentFromCard) cardKey else null,
+        namePainter = { canvas, rect ->
+            if (spec.showCardName && spec.cardName.isNotBlank()) {
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textSize = rect.height() * 0.055f
+                    isFakeBoldText = true
+                }
+                canvas.drawText(spec.cardName, rect.width() * 0.07f, rect.height() * 0.88f, paint)
+            }
+        },
+    )
+
     fun compose(
         spec: DesignSpec,
         original: Bitmap?,
         badgeOverlay: Bitmap? = null,
+        accentSeed: String? = null,
         namePainter: (Canvas, Rect) -> Unit = { _, _ -> },
     ): Bitmap {
         val w = original?.width?.times(2) ?: DEFAULT_WIDTH
@@ -111,6 +130,9 @@ object ArtworkComposer {
         }
         if (spec.showCardName && spec.cardName.isNotBlank()) {
             namePainter(canvas, Rect(0, 0, w, h))
+        }
+        if (accentSeed != null) {
+            drawAccentMark(canvas, w, h, accentSeed)
         }
         if (original != null) {
             val mask = Bitmap.createScaledBitmap(original, w, h, true)
@@ -142,6 +164,23 @@ object ArtworkComposer {
         canvas.scale(layer.scale, layer.scale)
         canvas.drawRoundRect(RectF(0f, 0f, w * 0.32f, h * 0.12f), h * 0.04f, h * 0.04f, lp.apply { color = Color.WHITE })
         canvas.restore()
+    }
+
+    /**
+     * Deterministic per-card accent mark: same card key always yields the same hue, different
+     * cards from the same issuer get different marks so look-alike cards stay distinguishable.
+     */
+    private fun drawAccentMark(canvas: Canvas, w: Int, h: Int, seed: String) {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(seed.toByteArray(Charsets.UTF_8))
+        val hue = ((digest[0].toInt() and 0xFF) * 360f) / 256f
+        val color = Color.HSVToColor(floatArrayOf(hue, 0.62f, 0.96f))
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+        val left = w * 0.76f
+        val top = h * 0.075f
+        val right = w * 0.94f
+        val bottom = h * 0.145f
+        canvas.drawRoundRect(RectF(left, top, right, bottom), (bottom - top) / 2f, (bottom - top) / 2f, paint)
     }
 }
 

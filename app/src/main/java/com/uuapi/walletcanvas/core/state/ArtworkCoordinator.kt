@@ -7,6 +7,7 @@ import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.CardDesign
 import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.model.HookSignatureSpec
+import com.uuapi.walletcanvas.core.model.SkinRule
 import com.uuapi.walletcanvas.core.model.TimelineKind
 import com.uuapi.walletcanvas.core.root.RootShell
 import java.io.ByteArrayOutputStream
@@ -27,25 +28,26 @@ class ArtworkCoordinator(
         ApplyResult(ok, if (ok) "设计已保存" else "写入共享配置失败，请检查 root 权限")
     }
 
+    /** Saves [spec] and applies it to [cardKey] in one step (used by the design editor). */
+    fun saveAndApply(cardKey: String, spec: DesignSpec, slot: String = "list"): ApplyResult = synchronized(lock) {
+        val saved = saveDesign(spec)
+        if (!saved.ok) return saved
+        apply(cardKey, spec.id, slot)
+    }
+
     fun apply(cardKey: String, designId: String, slot: String = "list"): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
         val spec = config.designs[designId] ?: return ApplyResult(false, "找不到设计 $designId")
-        val compiled = compile(spec)
-        // Deterministic from DesignSpec alone so the hook process computes the identical hash.
-        val hash = ArtworkKeys.sha256("$designId:${spec.updatedAt}")
-        val bytes = ByteArrayOutputStream().use { out ->
-            compiled.compress(Bitmap.CompressFormat.PNG, 100, out)
-            out.toByteArray()
-        }
-        val encoded = Base64.getEncoder().encodeToString(bytes)
-        if (!bridge.writeArtworkBase64(hash, encoded)) {
+        // Deterministic from DesignSpec (and card key when the accent varies per card) so the
+        // hook process computes the identical hash without reading the bitmap.
+        if (!publishArtwork(spec, cardKey)) {
             return ApplyResult(false, "写入卡面图片失败，请检查 root 权限")
         }
         val previous = config.cards[cardKey]
         val nextDesign = CardDesign(
             cardKey = cardKey,
-            listDesignId = if (slot == "list") designId else previous?.listDesignId,
-            tapDesignId = if (slot == "tap") designId else previous?.tapDesignId,
+            listDesignId = if (slot == "list" || slot == "both") designId else previous?.listDesignId,
+            tapDesignId = if (slot == "tap" || slot == "both") designId else previous?.tapDesignId,
             enabled = true,
             revision = (previous?.revision ?: 0L) + 1,
         )
@@ -101,7 +103,7 @@ class ArtworkCoordinator(
 
     /**
      * Enables the hook-side fallback that applies the built-in violet design to any card without
-     * an explicit mapping. Ensures the built-in design exists so the hook can find its artwork.
+     * an explicit mapping. Ensures the built-in design and its artwork exist.
      */
     fun setAutoSkinNewCards(enabled: Boolean): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
@@ -120,9 +122,9 @@ class ArtworkCoordinator(
         }
         if (enabled) {
             next.designs[BUILTIN_FALLBACK_ID]?.let { fallback ->
-                val hash = ArtworkKeys.sha256("${fallback.id}:${fallback.updatedAt}")
+                val hash = ArtworkKeys.artworkHash(fallback.id, fallback.updatedAt, null, fallback.accentFromCard)
                 if (!bridge.existsAbsolute("${RootShell.BRIDGE_DIR}/artworks/$hash.png")) {
-                    publishArtwork(fallback)
+                    publishArtwork(fallback, null)
                 }
             }
         }
@@ -133,6 +135,82 @@ class ArtworkCoordinator(
             if (enabled) "已开启新卡自动套肤" else "已关闭新卡自动套肤",
         )
         ApplyResult(true, if (enabled) "已开启，正在重启 Wallet" else "已关闭，正在重启 Wallet")
+    }
+
+    /**
+     * Enables the `dark_mode` rule: when the system is in night mode the hook serves the
+     * built-in midnight design for every card. Ensures the theme design and artwork exist.
+     */
+    fun setDarkModeRule(enabled: Boolean): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        var designs = config.designs
+        if (enabled && !designs.containsKey(DARK_THEME_ID)) {
+            designs = designs + (DARK_THEME_ID to DesignSpec(
+                id = DARK_THEME_ID,
+                name = "Midnight",
+                templateId = "midnight",
+                sourcePath = null,
+            ))
+        }
+        val rules = config.rules.filterNot { it.trigger == "dark_mode" } +
+            SkinRule(trigger = "dark_mode", theme = DARK_THEME_ID, enabled = enabled)
+        val next = config.copy(designs = designs, rules = rules)
+        if (!bridge.writeConfig(next)) {
+            return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        }
+        if (enabled) {
+            designs[DARK_THEME_ID]?.let { theme ->
+                val hash = ArtworkKeys.artworkHash(theme.id, theme.updatedAt, null, theme.accentFromCard)
+                if (!bridge.existsAbsolute("${RootShell.BRIDGE_DIR}/artworks/$hash.png")) {
+                    publishArtwork(theme, null)
+                }
+            }
+        }
+        RootShell.forceStopWallet()
+        state.addEvent(
+            TimelineKind.STATUS,
+            if (enabled) "已开启深色自动换肤" else "已关闭深色自动换肤",
+        )
+        ApplyResult(true, if (enabled) "已开启，正在重启 Wallet" else "已关闭，正在重启 Wallet")
+    }
+
+    /**
+     * Verifies that every artwork referenced by card mappings / built-in designs / global mode
+     * exists on disk, and republishes the missing ones from their DesignSpec.
+     */
+    fun selfHeal(): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        val needed = linkedMapOf<String, Pair<DesignSpec, String?>>()
+        config.cards.forEach { (cardKey, card) ->
+            listOfNotNull(card.listDesignId, card.tapDesignId).forEach { id ->
+                config.designs[id]?.let { spec ->
+                    val hash = ArtworkKeys.artworkHash(id, spec.updatedAt, cardKey, spec.accentFromCard)
+                    needed[hash] = spec to cardKey
+                }
+            }
+        }
+        config.designs.values.filter { it.id.startsWith("builtin_") }.forEach { spec ->
+            val hash = ArtworkKeys.artworkHash(spec.id, spec.updatedAt, null, spec.accentFromCard)
+            if (!needed.containsKey(hash)) needed[hash] = spec to null
+        }
+        var checked = 0
+        var fixed = 0
+        needed.forEach { (hash, pair) ->
+            checked++
+            if (!bridge.existsAbsolute("${RootShell.BRIDGE_DIR}/artworks/$hash.png")) {
+                if (publishArtwork(pair.first, pair.second)) fixed++
+            }
+        }
+        val mode = config.globalMode
+        if (mode == "privacy" || mode == "demo") {
+            val path = "${RootShell.BRIDGE_DIR}/artworks/__$mode.png"
+            if (!bridge.existsAbsolute(path)) {
+                writeSpecialArtwork(mode)
+                fixed++
+            }
+        }
+        state.addEvent(TimelineKind.STATUS, "自愈巡检", "检查 $checked 项，修复 $fixed 项")
+        ApplyResult(true, "巡检完成：检查 $checked 项，修复 $fixed 项")
     }
 
     private fun writeSpecialArtwork(mode: String) {
@@ -156,9 +234,9 @@ class ArtworkCoordinator(
         bridge.writeArtworkRaw("__$mode.png", Base64.getEncoder().encodeToString(bytes))
     }
 
-    private fun publishArtwork(spec: DesignSpec): Boolean {
-        val compiled = compile(spec)
-        val hash = ArtworkKeys.sha256("${spec.id}:${spec.updatedAt}")
+    private fun publishArtwork(spec: DesignSpec, cardKey: String?): Boolean {
+        val compiled = ArtworkComposer.composeCard(spec, cardKey)
+        val hash = ArtworkKeys.artworkHash(spec.id, spec.updatedAt, cardKey, spec.accentFromCard)
         val bytes = ByteArrayOutputStream().use { out ->
             compiled.compress(Bitmap.CompressFormat.PNG, 100, out)
             out.toByteArray()
@@ -166,21 +244,8 @@ class ArtworkCoordinator(
         return bridge.writeArtworkBase64(hash, Base64.getEncoder().encodeToString(bytes))
     }
 
-    private fun compile(spec: DesignSpec): Bitmap {
-        // Base image is always reloaded from sourcePath; never compile from a previous output.
-        return ArtworkComposer.compose(spec, original = null, namePainter = { canvas, rect ->
-            if (spec.showCardName && spec.cardName.isNotBlank()) {
-                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                    color = android.graphics.Color.WHITE
-                    textSize = rect.height() * 0.055f
-                    isFakeBoldText = true
-                }
-                canvas.drawText(spec.cardName, rect.width() * 0.07f, rect.height() * 0.88f, paint)
-            }
-        })
-    }
-
     companion object {
         const val BUILTIN_FALLBACK_ID = "builtin_violet"
+        const val DARK_THEME_ID = "builtin_midnight"
     }
 }

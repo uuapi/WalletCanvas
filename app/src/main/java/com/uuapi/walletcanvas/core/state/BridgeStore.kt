@@ -85,6 +85,12 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
     fun writeStatus(status: StatusInfo): Boolean =
         fs.writeText(path("status.json"), statusToJson(status).toString(2))
 
+    /** Read-modify-write helper used by the hook to update counters without clobbering state. */
+    fun updateStatus(transform: (StatusInfo) -> StatusInfo): Boolean {
+        val current = readStatus()
+        return writeStatus(transform(current))
+    }
+
     fun readStatus(): StatusInfo {
         val raw = fs.readText(path("status.json")) ?: return StatusInfo()
         return runCatching { statusFromJson(JSONObject(raw)) }.getOrDefault(StatusInfo())
@@ -241,6 +247,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             put("brightness", d.brightness); put("shade", d.shade)
             put("showCardName", d.showCardName); put("cardName", d.cardName)
             put("preserveOriginalBadge", d.preserveOriginalBadge)
+            put("accentFromCard", d.accentFromCard)
             put("updatedAt", d.updatedAt)
             put("layers", JSONArray().apply {
                 d.layers.forEach { l -> put(JSONObject().apply {
@@ -276,6 +283,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                 showCardName = o.optBoolean("showCardName"),
                 cardName = o.optString("cardName"),
                 preserveOriginalBadge = o.optBoolean("preserveOriginalBadge"),
+                accentFromCard = o.optBoolean("accentFromCard"),
                 updatedAt = o.optLong("updatedAt"),
             )
         }
@@ -283,6 +291,8 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
         fun statusToJson(s: StatusInfo): JSONObject = JSONObject().apply {
             put("state", s.state); put("walletVersion", s.walletVersion)
             put("hookSites", s.hookSites); put("lastUpdate", s.lastUpdate); put("message", s.message)
+            put("resolveCount", s.resolveCount); put("hitCount", s.hitCount)
+            put("lastResolve", s.lastResolve)
         }
 
         fun statusFromJson(o: JSONObject): StatusInfo = StatusInfo(
@@ -291,6 +301,9 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             hookSites = o.optInt("hookSites"),
             lastUpdate = o.optLong("lastUpdate"),
             message = o.optString("message"),
+            resolveCount = o.optInt("resolveCount"),
+            hitCount = o.optInt("hitCount"),
+            lastResolve = o.optString("lastResolve"),
         )
     }
 }

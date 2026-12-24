@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.2
+
+- 新增设计编辑器：照片导入（SAF，复制到私有目录）、6 套模板切换、亮度 / 阴影 / 卡名文字、实时预览、设计配方复制与粘贴（剪贴板 JSON）。
+- 支持列表 / 刷卡 / 两者三个槽位；位点编辑器新增 `context` 字段，可显式指定 `list` / `tap` / `auto`。
+- 新增深色自动换肤：`rules` 的 `dark_mode` 规则在 Hook 进程内按系统夜间模式切换内置 Midnight 设计。
+- 新增相似卡防混淆色标：`DesignSpec.accentFromCard` 按卡片 SHA-256 派生右上角胶囊色标，作品文件名通过 `ArtworkKeys.artworkHash()` 同时混入卡片 key。
+- 新增快捷设置磁贴 `PrivacyTileService`，一键切换隐私素卡。
+- 新增自愈巡检 `ArtworkCoordinator.selfHeal()`：打开应用时（开关开启）或手动触发，校验并重新生成缺失的卡面图片。
+- 状态页新增 Wallet 更新告警（记录上次生效版本，版本变化且位点为 0 时提示）与位点命中统计（`resolveCount` / `hitCount` / `lastResolve`，节流写入 `status.json`）。
+- 单元测试扩充到 9 个用例（`artworkHash` 稳定性与按卡区分）。
+
 ## 0.1.1
 
 - 修复写入通道：`su` 写文件改为 stdin 管道（`cat` / `base64 -d`），避免 Linux 单参数 128 KB 上限，并修正卡面 PNG 被写成 Base64 文本的问题。

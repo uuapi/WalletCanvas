@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,8 @@ import com.uuapi.apkuikit.theme.AppearanceSettings
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import com.uuapi.walletcanvas.core.state.StateStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +76,13 @@ private fun WalletCanvasRoot(
     val frosted = appearancePrefs.frostedBar && isRealTimeBlurAvailable()
 
     fun refresh() { revision++ }
+
+    // Watchdog: when enabled, verify referenced artwork files exist each time the app opens.
+    LaunchedEffect(Unit) {
+        if (stateStore.autoRestoreWatchdog) {
+            withContext(Dispatchers.IO) { runCatching { coordinator.selfHeal() } }
+        }
+    }
 
     ApkUiKitTheme(appearance = appearance) {
         Box(

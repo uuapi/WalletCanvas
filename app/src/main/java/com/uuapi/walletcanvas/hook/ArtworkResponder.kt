@@ -1,5 +1,7 @@
 package com.uuapi.walletcanvas.hook
 
+import android.content.res.Configuration
+import android.content.res.Resources
 import com.uuapi.walletcanvas.core.discovery.ArtworkKeys
 import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.SeenEntry
@@ -12,13 +14,18 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * Runs on Wallet's image-loading path, so it keeps a cached config snapshot (invalidated by the
  * file stamp), coalesces repeated observations of the same URL, and never compacts seen.json on
- * every call.
+ * every call. Hit counters are flushed to status.json at a throttled interval.
  */
 class ArtworkResponder(private val bridge: BridgeStore) {
     @Volatile private var cachedConfig: BridgeConfig? = null
     @Volatile private var cachedStamp: String? = null
     private val recentSeen = LinkedHashMap<String, Long>(128, 0.75f, true)
     private val observeCount = AtomicInteger()
+    private val counterLock = Any()
+    private var resolveCount = 0
+    private var hitCount = 0
+    private var lastResolve = ""
+    private var lastFlushAt = 0L
 
     fun resolve(artUrl: String, context: String = "unknown"): String? {
         if (artUrl.isBlank() || !artUrl.startsWith("http")) return null
@@ -34,13 +41,23 @@ class ArtworkResponder(private val bridge: BridgeStore) {
         // F2: global privacy / demo override beats every per-card mapping.
         if (config.globalMode == "privacy" || config.globalMode == "demo") {
             val special = "${RootShell.BRIDGE_DIR}/artworks/__${config.globalMode}.png"
-            return "file://$special".takeIf { bridge.existsAbsolute(special) }
+            return counted("file://$special".takeIf { bridge.existsAbsolute(special) }, artUrl)
+        }
+
+        // F3: scenario rule — night mode switches every card to the configured theme.
+        val darkRule = config.rules.firstOrNull { it.trigger == "dark_mode" && it.enabled }
+        if (darkRule != null && isNightMode()) {
+            val theme = config.designs[darkRule.theme]
+            if (theme != null) {
+                val hash = ArtworkKeys.artworkHash(darkRule.theme, theme.updatedAt, null, theme.accentFromCard)
+                bridge.artworkFileUri(hash)?.let { return counted(it, artUrl) }
+            }
         }
 
         val card = config.cards[key] ?: config.cards[rawKey]
         val designId = when {
             card != null -> {
-                if (!card.enabled) return null
+                if (!card.enabled) return counted(null, artUrl)
                 when (context) {
                     "tap", "quickdraw" -> card.tapDesignId ?: card.listDesignId
                     else -> card.listDesignId
@@ -51,10 +68,51 @@ class ArtworkResponder(private val bridge: BridgeStore) {
             config.autoSkinNewCards && context != "auto" ->
                 config.designs.keys.firstOrNull { it.startsWith("builtin_") }
             else -> null
-        } ?: return null
-        val spec = config.designs[designId] ?: return null
-        val hash = ArtworkKeys.sha256("$designId:${spec.updatedAt}")
-        return bridge.artworkFileUri(hash)
+        }
+        if (designId == null) return counted(null, artUrl)
+        val spec = config.designs[designId] ?: return counted(null, artUrl)
+        val hash = ArtworkKeys.artworkHash(designId, spec.updatedAt, key, spec.accentFromCard)
+        return counted(bridge.artworkFileUri(hash), artUrl)
+    }
+
+    private fun isNightMode(): Boolean {
+        val mode = runCatching {
+            Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        }.getOrDefault(Configuration.UI_MODE_NIGHT_NO)
+        return mode == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    /** Records the outcome of one resolve call and flushes counters when due. */
+    private fun counted(result: String?, url: String): String? {
+        val now = System.currentTimeMillis()
+        var flush = false
+        synchronized(counterLock) {
+            resolveCount++
+            if (result != null) {
+                hitCount++
+                lastResolve = url.take(160)
+            }
+            if (resolveCount % STATUS_FLUSH_INTERVAL == 0 || (result != null && now - lastFlushAt > STATUS_FLUSH_MIN_MS)) {
+                lastFlushAt = now
+                flush = true
+            }
+        }
+        if (flush) flushCounters()
+        return result
+    }
+
+    private fun flushCounters() {
+        val resolves: Int
+        val hits: Int
+        val last: String
+        synchronized(counterLock) {
+            resolves = resolveCount
+            hits = hitCount
+            last = lastResolve
+        }
+        runCatching {
+            bridge.updateStatus { it.copy(resolveCount = resolves, hitCount = hits, lastResolve = last) }
+        }
     }
 
     private fun currentConfig(): BridgeConfig {
@@ -91,5 +149,7 @@ class ArtworkResponder(private val bridge: BridgeStore) {
     private companion object {
         const val SEEN_COOLDOWN_MS = 10 * 60 * 1000L
         const val SEEN_COMPACT_INTERVAL = 64
+        const val STATUS_FLUSH_INTERVAL = 16
+        const val STATUS_FLUSH_MIN_MS = 3000L
     }
 }

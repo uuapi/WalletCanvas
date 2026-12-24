@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">WalletCanvas</string>
+    <string name="tile_label">隐私素卡</string>
+    <string name="tile_privacy_on">隐私素卡 · 已开启</string>
+    <string name="tile_privacy_off">隐私素卡 · 已关闭</string>
 </resources>

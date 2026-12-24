@@ -40,6 +40,8 @@ data class DesignSpec(
     val showCardName: Boolean = false,
     val cardName: String = "",
     val preserveOriginalBadge: Boolean = false,
+    /** Draws a deterministic accent mark derived from the card key so look-alike cards differ. */
+    val accentFromCard: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
@@ -87,6 +89,9 @@ data class StatusInfo(
     val hookSites: Int = 0,
     val lastUpdate: Long = 0L,
     val message: String = "",
+    val resolveCount: Int = 0,
+    val hitCount: Int = 0,
+    val lastResolve: String = "",
 )
 
 data class SeenEntry(

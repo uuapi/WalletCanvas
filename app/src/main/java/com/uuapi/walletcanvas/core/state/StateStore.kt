@@ -22,6 +22,11 @@ class StateStore(context: Context) {
         get() = prefs.getBoolean("watchdog", false)
         set(value) = prefs.edit().putBoolean("watchdog", value).apply()
 
+    /** Wallet versionName that last produced an active hook; used to warn after Wallet updates. */
+    var activeWalletVersion: String?
+        get() = prefs.getString("active_wallet_version", null)
+        set(value) = prefs.edit().putString("active_wallet_version", value).apply()
+
     fun addEvent(kind: TimelineKind, title: String, detail: String = "") {
         val list = events().toMutableList()
         list.add(0, TimelineEvent(kind = kind, title = title, detail = detail))
