@@ -146,7 +146,8 @@ class MainActivity : ComponentActivity() {
         val start = parseStart(intent)
         if (start.togglePrivacy) togglePrivacy(coordinator, bridge)
         setContent {
-            var appearance by rememberSaveable { mutableStateOf(prefs.load()) }
+            // AppearanceSettings is persisted in AppearancePrefs; it is not Bundle-saveable.
+            var appearance by remember { mutableStateOf(prefs.load()) }
             WalletCanvasRoot(
                 appearance = appearance,
                 onAppearanceChange = {

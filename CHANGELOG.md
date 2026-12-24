@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7
+
+- 修复 `META-INF/xposed/module.prop` 被写成单行导致 LSPosed 无法解析、模块不出现在模块列表的问题（改为每行一个键值）。
+- 修复首次启动崩溃：`AppearanceSettings` 改用 `remember` 持有（已持久化到 SharedPreferences），不再放进 `rememberSaveable`。
+- CI 增加 `module.prop` 键值行与 `java_init.list` 的格式断言，防止再次发布无法被 LSPosed 识别的包。
+
 ## 0.1.6
 
 - 新增图片贴纸图层：`LayerSpec.kind = "image"` + `imagePath`，编辑器「加贴纸」经 SAF 选图复制到 `files/stickers/`。

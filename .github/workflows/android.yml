@@ -90,6 +90,13 @@ jobs:
           unzip -p "$APK" 'classes*.dex' > /tmp/apk-dex.bin
           grep -a -q 'com/uuapi/walletcanvas/XposedMain' /tmp/apk-dex.bin \
             || { echo "::error::R8 去掉了 XposedMain，装上不会有任何 hook"; exit 1; }
+          unzip -p "$APK" META-INF/xposed/module.prop > /tmp/module.prop
+          for key in minApiVersion targetApiVersion staticScope exceptionMode; do
+            grep -Eq "^${key}=.+" /tmp/module.prop \
+              || { echo "::error::module.prop 缺少独立的 ${key}= 行（LSPosed 无法解析，模块不会出现在列表中）"; exit 1; }
+          done
+          unzip -p "$APK" META-INF/xposed/java_init.list | grep -qx 'com.uuapi.walletcanvas.XposedMain' \
+            || { echo "::error::java_init.list 未声明 XposedMain"; exit 1; }
           echo "Xposed 入口与静态作用域清单完整（$(wc -c < /tmp/apk-dex.bin) 字节 dex）"
 
       - name: Sign APK with personal key
