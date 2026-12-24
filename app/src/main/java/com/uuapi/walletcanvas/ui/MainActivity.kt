@@ -1,6 +1,8 @@
 package com.uuapi.walletcanvas.ui
 
+import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
@@ -24,7 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.uuapi.apkuikit.theme.ApkUiKitTheme
+import androidx.lifecycle.lifecycleScope
 import com.uuapi.apkuikit.FloatingCapsuleBar
 import com.uuapi.apkuikit.FloatingNavItem
 import com.uuapi.apkuikit.PageColumn
@@ -34,12 +36,43 @@ import com.uuapi.apkuikit.liquefiableBackdrop
 import com.uuapi.apkuikit.rememberBottomBarVisibility
 import com.uuapi.apkuikit.rememberGlassLiquidState
 import com.uuapi.apkuikit.rememberToastHostState
+import com.uuapi.apkuikit.theme.ApkUiKitTheme
 import com.uuapi.apkuikit.theme.AppearanceSettings
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import com.uuapi.walletcanvas.core.state.StateStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val ACTION_TOGGLE_PRIVACY = "com.uuapi.walletcanvas.ACTION_TOGGLE_PRIVACY"
+private const val ACTION_OPEN_CARDS = "com.uuapi.walletcanvas.ACTION_OPEN_CARDS"
+private const val ACTION_OPEN_HOOK = "com.uuapi.walletcanvas.ACTION_OPEN_HOOK"
+
+private data class StartAction(
+    val tab: Int = 0,
+    val openHook: Boolean = false,
+    val togglePrivacy: Boolean = false,
+    val recipeJson: String? = null,
+)
+
+private fun parseStart(intent: Intent?): StartAction {
+    if (intent == null) return StartAction()
+    return when (intent.action) {
+        ACTION_TOGGLE_PRIVACY -> StartAction(togglePrivacy = true)
+        ACTION_OPEN_CARDS -> StartAction(tab = 1)
+        ACTION_OPEN_HOOK -> StartAction(tab = 3, openHook = true)
+        Intent.ACTION_VIEW -> {
+            val data = intent.data
+            if (data != null && data.scheme == "walletcanvas" && data.host == "recipe") {
+                StartAction(tab = 1, recipeJson = data.getQueryParameter("data"))
+            } else {
+                StartAction()
+            }
+        }
+        else -> StartAction()
+    }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,12 +81,49 @@ class MainActivity : ComponentActivity() {
         val prefs = AppearancePrefs(this)
         val bridge = BridgeStore(BridgeStore.RootFs())
         val coordinator = ArtworkCoordinator(bridge, stateStore)
+        val start = parseStart(intent)
+        if (start.togglePrivacy) togglePrivacy(coordinator, bridge)
         setContent {
             var appearance by rememberSaveable { mutableStateOf(prefs.load()) }
-            WalletCanvasRoot(appearance, onAppearanceChange = {
-                appearance = it
-                prefs.save(it)
-            }, bridge, coordinator, stateStore, prefs)
+            WalletCanvasRoot(
+                appearance = appearance,
+                onAppearanceChange = {
+                    appearance = it
+                    prefs.save(it)
+                },
+                bridge = bridge,
+                coordinator = coordinator,
+                stateStore = stateStore,
+                appearancePrefs = prefs,
+                initialTab = start.tab,
+                openHookInitially = start.openHook,
+                recipeJson = start.recipeJson,
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val start = parseStart(intent)
+        if (start.togglePrivacy) {
+            // Toggling from a shortcut must not recreate the activity (that would toggle twice).
+            val stateStore = StateStore(this)
+            togglePrivacy(ArtworkCoordinator(BridgeStore(BridgeStore.RootFs()), stateStore), BridgeStore(BridgeStore.RootFs()))
+            return
+        }
+        recreate()
+    }
+
+    private fun togglePrivacy(coordinator: ArtworkCoordinator, bridge: BridgeStore) {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val next = if (bridge.readConfig().globalMode == "privacy") "normal" else "privacy"
+                    coordinator.setGlobalMode(next)
+                }.getOrNull()
+            }
+            Toast.makeText(this@MainActivity, result?.message ?: "操作失败", Toast.LENGTH_SHORT).show()
         }
     }
 }
@@ -66,8 +136,11 @@ private fun WalletCanvasRoot(
     coordinator: ArtworkCoordinator,
     stateStore: StateStore,
     appearancePrefs: AppearancePrefs,
+    initialTab: Int,
+    openHookInitially: Boolean,
+    recipeJson: String?,
 ) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(initialTab) }
     var showAppearance by rememberSaveable { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     val toast = rememberToastHostState()
@@ -81,6 +154,26 @@ private fun WalletCanvasRoot(
     LaunchedEffect(Unit) {
         if (stateStore.autoRestoreWatchdog) {
             withContext(Dispatchers.IO) { runCatching { coordinator.selfHeal() } }
+        }
+    }
+
+    // Deep link: walletcanvas://recipe?data=<json> imports the recipe as a saved design.
+    LaunchedEffect(recipeJson) {
+        val raw = recipeJson ?: return@LaunchedEffect
+        val parsed = parseRecipe(raw)
+        if (parsed == null) {
+            toast.error("配方链接无效")
+            return@LaunchedEffect
+        }
+        val now = System.currentTimeMillis()
+        val saved = withContext(Dispatchers.IO) {
+            runCatching { coordinator.saveDesign(parsed.copy(id = "imported_$now", updatedAt = now)) }.getOrNull()
+        }
+        if (saved?.ok == true) {
+            toast.success("已导入配方，可在卡片页选择")
+            tab = 1
+        } else {
+            toast.error(saved?.message ?: "导入配方失败")
         }
     }
 
@@ -98,6 +191,7 @@ private fun WalletCanvasRoot(
                     3 -> SettingsScreen(
                         bridge, coordinator, stateStore, appearancePrefs, revision,
                         onOpenAppearance = { showAppearance = true }, toast, ::refresh,
+                        showHookEditorInitially = openHookInitially,
                     )
                 }
             }

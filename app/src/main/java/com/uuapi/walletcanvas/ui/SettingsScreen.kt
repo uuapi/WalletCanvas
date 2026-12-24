@@ -56,6 +56,7 @@ fun LazyListScope.SettingsScreen(
     onOpenAppearance: () -> Unit,
     toast: ToastHostState,
     onRefresh: () -> Unit,
+    showHookEditorInitially: Boolean = false,
 ) {
     item(key = "settings") {
         val snapshot by rememberLoaded(revision) { loadSettingsSnapshot(bridge) }
@@ -63,7 +64,7 @@ fun LazyListScope.SettingsScreen(
         val context = LocalContext.current
         var busy by remember { mutableStateOf(false) }
         var showRestoreAll by remember { mutableStateOf(false) }
-        var showHookEditor by remember { mutableStateOf(false) }
+        var showHookEditor by remember { mutableStateOf(showHookEditorInitially) }
         var showOneShot by remember { mutableStateOf(false) }
 
         fun runAction(block: () -> ApplyResult) {
@@ -182,6 +183,13 @@ fun LazyListScope.SettingsScreen(
                 summary = "校验卡面图片是否完整，缺失时按设计重新生成",
                 checked = stateStore.autoRestoreWatchdog,
             ) { stateStore.autoRestoreWatchdog = it }
+            RowDivider()
+            SettingsSwitchRow(
+                icon = android.R.drawable.ic_menu_save,
+                title = "自动本地备份",
+                summary = "每次套用或导入后把 config.json 写入 Downloads/WalletCanvas/backups（保留最近 10 份）",
+                checked = stateStore.autoBackupEnabled,
+            ) { stateStore.autoBackupEnabled = it }
         }
         Spacer(Modifier.height(16.dp))
         SectionHeader("场景规则")
@@ -197,11 +205,20 @@ fun LazyListScope.SettingsScreen(
             RowDivider()
             SettingsSwitchRow(
                 icon = android.R.drawable.ic_menu_recent_history,
-                title = "定时换肤（22:00–07:00）",
+                title = "定时换肤（每天 22:00–07:00）",
                 summary = "本地时间落在夜间时段时使用 Midnight 设计，白天恢复原映射",
                 checked = config.rules.any { it.trigger == "schedule" && it.enabled },
             ) { enabled ->
-                runAction { coordinator.setScheduleRule(enabled) }
+                runAction { coordinator.setScheduleRule(enabled, weekendOnly = false) }
+            }
+            RowDivider()
+            SettingsSwitchRow(
+                icon = android.R.drawable.ic_menu_today,
+                title = "周末定时换肤（周六日 22:00–07:00）",
+                summary = "仅在周六、周日夜间时段使用 Midnight 设计",
+                checked = config.rules.any { it.trigger == "schedule_weekend" && it.enabled },
+            ) { enabled ->
+                runAction { coordinator.setScheduleRule(enabled, weekendOnly = true) }
             }
             RowDivider()
             SettingsSwitchRow(

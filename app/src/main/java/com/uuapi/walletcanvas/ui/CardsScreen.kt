@@ -11,6 +11,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +64,13 @@ fun LazyListScope.CardsScreen(
         var slot by remember { mutableStateOf("list") }
         var query by remember { mutableStateOf("") }
         var filter by remember { mutableStateOf("all") }
+        var showBatch by remember { mutableStateOf(false) }
+        var batchSlot by remember { mutableStateOf("list") }
+        var tagDraft by remember { mutableStateOf("") }
+
+        LaunchedEffect(selectedCard) {
+            tagDraft = selectedCard?.let { entry -> snapshot?.config?.cards?.get(entry.sha256)?.tag.orEmpty() }.orEmpty()
+        }
 
         // Composition, PNG compression and `su` writes all run on the IO dispatcher.
         fun runAction(block: () -> ApplyResult) {
@@ -94,18 +102,8 @@ fun LazyListScope.CardsScreen(
             SettingsActionRow(
                 icon = android.R.drawable.ic_menu_gallery,
                 title = "批量套用内置设计",
-                summary = "将默认设计（violet）应用到全部已识别卡片的列表卡面",
-                onClick = {
-                    val entries = snap?.seen.orEmpty()
-                    runAction {
-                        var ok = 0
-                        entries.forEach { entry ->
-                            val designId = ensureTemplateDesign(bridge, "violet")
-                            if (coordinator.apply(entry.sha256, designId, slot = "list").ok) ok++
-                        }
-                        ApplyResult(ok > 0, if (ok > 0) "已批量套用 $ok 张卡片" else "没有可套用的卡片")
-                    }
-                },
+                summary = "选择模板与槽位后应用到全部已识别卡片",
+                onClick = { showBatch = true },
             )
             RowDivider()
             SettingsActionRow(
@@ -167,7 +165,8 @@ fun LazyListScope.CardsScreen(
                     entry.label.lowercase().contains(q) ||
                     entry.sha256.contains(q) ||
                     entry.context.lowercase().contains(q) ||
-                    entry.url.lowercase().contains(q)
+                    entry.url.lowercase().contains(q) ||
+                    card?.tag?.lowercase()?.contains(q) == true
                 matchesFilter && matchesQuery
             }
             if (visible.isEmpty()) {
@@ -199,6 +198,7 @@ fun LazyListScope.CardsScreen(
                         }
                         Spacer(Modifier.height(2.dp))
                         val slots = buildString {
+                            if (!card?.tag.isNullOrBlank()) append("#${card?.tag}  ")
                             card?.listDesignId?.let { append("列表 ").append(it.removePrefix("builtin_")).append("  ") }
                             card?.tapDesignId?.let { append("刷卡 ").append(it.removePrefix("builtin_")).append("  ") }
                         }.trim()
@@ -215,6 +215,12 @@ fun LazyListScope.CardsScreen(
                                 onClick = { selectedCard = entry },
                                 modifier = Modifier.weight(1f),
                             )
+                            if (!card?.history.isNullOrEmpty()) {
+                                OutlinedButton(
+                                    onClick = { runAction { coordinator.rollback(entry.sha256) } },
+                                    modifier = Modifier.weight(1f),
+                                ) { Text("回退") }
+                            }
                             if (card?.enabled == true) {
                                 OutlinedButton(
                                     onClick = { runAction { coordinator.restore(entry.sha256) } },
@@ -246,17 +252,22 @@ fun LazyListScope.CardsScreen(
                 Spacer(Modifier.height(12.dp))
                 ApkUiKitText("内置设计（Zeta 模板）", role = ApkUiTextRole.Note)
                 Spacer(Modifier.height(8.dp))
-                DesignCatalog.ids.forEach { templateId ->
-                    Button(
-                        onClick = {
-                            selectedCard = null
-                            runAction {
-                                val designId = ensureTemplateDesign(bridge, templateId)
-                                coordinator.apply(card.sha256, designId, slot = slot)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(templateId.replaceFirstChar { it.uppercase() }) }
+                DesignCatalog.ids.chunked(3).forEach { rowIds ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        rowIds.forEach { templateId ->
+                            OutlinedButton(
+                                onClick = {
+                                    selectedCard = null
+                                    runAction {
+                                        val designId = ensureTemplateDesign(bridge, templateId)
+                                        coordinator.apply(card.sha256, designId, slot = slot)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) { Text(DesignCatalog.label(templateId), maxLines = 1) }
+                        }
+                        repeat(3 - rowIds.size) { Spacer(Modifier.weight(1f)) }
+                    }
                     Spacer(Modifier.height(6.dp))
                 }
                 Spacer(Modifier.height(6.dp))
@@ -266,7 +277,64 @@ fun LazyListScope.CardsScreen(
                         editorCard = card
                     },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("自定义设计（照片 / 亮度 / 卡名 / 色标）") }
+                ) { Text("自定义设计（照片 / 参数 / 图层 / 打码）") }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = tagDraft,
+                    onValueChange = { tagDraft = it.take(16) },
+                    label = { Text("卡片标签（如 主力 / 公交，用于搜索）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { runAction { coordinator.setCardTag(card.sha256, tagDraft) } },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("保存标签") }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+
+        if (showBatch) {
+            StyleBottomSheet(title = "批量套用内置设计", onDismissRequest = { showBatch = false }) {
+                ApkUiKitText("应用到哪个槽位", role = ApkUiTextRole.Note)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("list" to "列表", "tap" to "刷卡", "both" to "两者").forEach { (value, label) ->
+                        if (batchSlot == value) {
+                            Button(onClick = { batchSlot = value }, modifier = Modifier.weight(1f)) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = { batchSlot = value }, modifier = Modifier.weight(1f)) { Text(label) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                ApkUiKitText("选择模板（将应用到 ${snap?.seen?.size ?: 0} 张卡片）", role = ApkUiTextRole.Note)
+                Spacer(Modifier.height(8.dp))
+                DesignCatalog.ids.chunked(3).forEach { rowIds ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        rowIds.forEach { templateId ->
+                            OutlinedButton(
+                                onClick = {
+                                    val entries = snap?.seen.orEmpty()
+                                    val chosenSlot = batchSlot
+                                    showBatch = false
+                                    runAction {
+                                        var ok = 0
+                                        entries.forEach { entry ->
+                                            val designId = ensureTemplateDesign(bridge, templateId)
+                                            if (coordinator.apply(entry.sha256, designId, slot = chosenSlot).ok) ok++
+                                        }
+                                        ApplyResult(ok > 0, if (ok > 0) "已批量套用 ${DesignCatalog.label(templateId)} · $ok 张" else "没有可套用的卡片")
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) { Text(DesignCatalog.label(templateId), maxLines = 1) }
+                        }
+                        repeat(3 - rowIds.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
                 Spacer(Modifier.height(12.dp))
             }
         }

@@ -5,6 +5,7 @@ import com.uuapi.walletcanvas.core.model.CardDesign
 import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.model.HookSignatureSpec
 import com.uuapi.walletcanvas.core.model.LayerSpec
+import com.uuapi.walletcanvas.core.model.MosaicRect
 import com.uuapi.walletcanvas.core.model.SeenEntry
 import com.uuapi.walletcanvas.core.model.SkinRule
 import com.uuapi.walletcanvas.core.model.StatusInfo
@@ -148,6 +149,9 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
         fs.writeText(path("seen.json"), lines.takeLast(keep).joinToString("\n", postfix = "\n"))
     }
 
+    /** Empties seen.json (used by the status page's clear action). */
+    fun clearSeen(): Boolean = fs.writeText(path("seen.json"), "")
+
     companion object {
         fun configToJson(c: BridgeConfig): JSONObject = JSONObject().apply {
             put("version", c.version)
@@ -161,6 +165,8 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                     put("tapDesignId", v.tapDesignId)
                     put("enabled", v.enabled)
                     put("revision", v.revision)
+                    put("tag", v.tag)
+                    put("history", JSONArray(v.history))
                 }) }
             })
             put("designs", JSONObject().apply {
@@ -171,6 +177,8 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                     put("trigger", r.trigger); put("theme", r.theme); put("enabled", r.enabled)
                     put("startMinute", r.startMinute); put("endMinute", r.endMinute)
                     put("themes", JSONArray(r.themes))
+                    put("daysMask", r.daysMask)
+                    put("windows", JSONArray(r.windows))
                 }) }
             })
             put("hookSignatures", JSONArray().apply {
@@ -183,12 +191,16 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             o.optJSONObject("cards")?.let { obj ->
                 obj.keys().forEach { key ->
                     val v = obj.getJSONObject(key)
+                    val history = mutableListOf<String>()
+                    v.optJSONArray("history")?.let { ha -> for (i in 0 until ha.length()) history += ha.getString(i) }
                     cards[key] = CardDesign(
                         cardKey = key,
                         listDesignId = v.optString("listDesignId").ifBlank { null },
                         tapDesignId = v.optString("tapDesignId").ifBlank { null },
                         enabled = v.optBoolean("enabled", true),
                         revision = v.optLong("revision"),
+                        tag = v.optString("tag", ""),
+                        history = history,
                     )
                 }
             }
@@ -202,6 +214,8 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                     val v = arr.getJSONObject(i)
                     val themes = mutableListOf<String>()
                     v.optJSONArray("themes")?.let { ta -> for (j in 0 until ta.length()) themes += ta.getString(j) }
+                    val windows = mutableListOf<String>()
+                    v.optJSONArray("windows")?.let { wa -> for (j in 0 until wa.length()) windows += wa.getString(j) }
                     rules += SkinRule(
                         trigger = v.optString("trigger", "dark_mode"),
                         theme = v.optString("theme", "night"),
@@ -209,6 +223,8 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                         startMinute = v.optInt("startMinute", -1),
                         endMinute = v.optInt("endMinute", -1),
                         themes = themes,
+                        daysMask = v.optInt("daysMask", 127),
+                        windows = windows,
                     )
                 }
             }
@@ -238,12 +254,21 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             put("originalPath", d.originalPath)
             put("tintColor", d.tintColor)
             put("accentFromCard", d.accentFromCard)
+            put("gradientStart", d.gradientStart); put("gradientEnd", d.gradientEnd)
+            put("gradientAngle", d.gradientAngle.toDouble())
+            put("mosaicRects", JSONArray().apply {
+                d.mosaicRects.forEach { r -> put(JSONObject().apply {
+                    put("x", r.x.toDouble()); put("y", r.y.toDouble())
+                    put("w", r.w.toDouble()); put("h", r.h.toDouble())
+                }) }
+            })
             put("updatedAt", d.updatedAt)
             put("layers", JSONArray().apply {
                 d.layers.forEach { l -> put(JSONObject().apply {
                     put("name", l.name); put("visible", l.visible); put("x", l.x)
                     put("y", l.y); put("scale", l.scale); put("alpha", l.alpha)
                     put("kind", l.kind); put("text", l.text); put("color", l.color); put("size", l.size)
+                    put("bold", l.bold); put("shadow", l.shadow); put("align", l.align)
                 }) }
             })
         }
@@ -264,6 +289,21 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                         text = v.optString("text", ""),
                         color = v.optInt("color", -1),
                         size = v.optDouble("size", 0.06).toFloat(),
+                        bold = v.optBoolean("bold", true),
+                        shadow = v.optBoolean("shadow", false),
+                        align = v.optString("align", "left"),
+                    )
+                }
+            }
+            val mosaicRects = mutableListOf<MosaicRect>()
+            o.optJSONArray("mosaicRects")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val v = arr.getJSONObject(i)
+                    mosaicRects += MosaicRect(
+                        x = v.optDouble("x", 0.55).toFloat(),
+                        y = v.optDouble("y", 0.72).toFloat(),
+                        w = v.optDouble("w", 0.35).toFloat(),
+                        h = v.optDouble("h", 0.12).toFloat(),
                     )
                 }
             }
@@ -281,6 +321,10 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                 originalPath = o.optString("originalPath").ifBlank { null },
                 tintColor = o.optInt("tintColor", 0),
                 accentFromCard = o.optBoolean("accentFromCard"),
+                gradientStart = o.optInt("gradientStart", 0),
+                gradientEnd = o.optInt("gradientEnd", 0),
+                gradientAngle = o.optDouble("gradientAngle", 45.0).toFloat(),
+                mosaicRects = mosaicRects,
                 updatedAt = o.optLong("updatedAt"),
             )
         }

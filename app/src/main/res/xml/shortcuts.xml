@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="privacy"
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_privacy"
+        android:shortcutShortLabel="@string/sc_privacy_short"
+        android:shortcutLongLabel="@string/sc_privacy_long">
+        <intent
+            android:action="com.uuapi.walletcanvas.ACTION_TOGGLE_PRIVACY"
+            android:targetPackage="io.github.uuapi.walletcanvas"
+            android:targetClass="com.uuapi.walletcanvas.ui.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="cards"
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_privacy"
+        android:shortcutShortLabel="@string/sc_cards_short"
+        android:shortcutLongLabel="@string/sc_cards_long">
+        <intent
+            android:action="com.uuapi.walletcanvas.ACTION_OPEN_CARDS"
+            android:targetPackage="io.github.uuapi.walletcanvas"
+            android:targetClass="com.uuapi.walletcanvas.ui.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="hook"
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_privacy"
+        android:shortcutShortLabel="@string/sc_hook_short"
+        android:shortcutLongLabel="@string/sc_hook_long">
+        <intent
+            android:action="com.uuapi.walletcanvas.ACTION_OPEN_HOOK"
+            android:targetPackage="io.github.uuapi.walletcanvas"
+            android:targetClass="com.uuapi.walletcanvas.ui.MainActivity" />
+    </shortcut>
+</shortcuts>

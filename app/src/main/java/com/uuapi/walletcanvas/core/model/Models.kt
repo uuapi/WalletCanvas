@@ -32,6 +32,18 @@ data class LayerSpec(
     val color: Int = -1,
     /** Text size (for kind = text) as a fraction of card height. */
     val size: Float = 0.06f,
+    val bold: Boolean = true,
+    val shadow: Boolean = false,
+    /** Text alignment around x: left | center | right */
+    val align: String = "left",
+)
+
+/** Fractional rectangle (0..1 of card size) redacted with a mosaic before layers are drawn. */
+data class MosaicRect(
+    val x: Float = 0.55f,
+    val y: Float = 0.72f,
+    val w: Float = 0.35f,
+    val h: Float = 0.12f,
 )
 
 /** All editable inputs; custom bitmap is referenced by file path, never baked into a previous output. */
@@ -52,6 +64,12 @@ data class DesignSpec(
     val tintColor: Int = 0,
     /** Draws a deterministic accent mark derived from the card key so look-alike cards differ. */
     val accentFromCard: Boolean = false,
+    /** Custom two-colour gradient base (used when templateId == "gradient"). 0 = unset. */
+    val gradientStart: Int = 0,
+    val gradientEnd: Int = 0,
+    val gradientAngle: Float = 45f,
+    /** Redaction rectangles drawn as mosaic over the base image. */
+    val mosaicRects: List<MosaicRect> = emptyList(),
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
@@ -61,6 +79,10 @@ data class CardDesign(
     val tapDesignId: String? = null,
     val enabled: Boolean = true,
     val revision: Long = 0L,
+    /** User label for grouping/search, e.g. "主力" / "公交". */
+    val tag: String = "",
+    /** Previous slot mappings encoded as "listId|tapId", newest last (max 5). */
+    val history: List<String> = emptyList(),
 )
 
 data class BridgeConfig(
@@ -76,7 +98,7 @@ data class BridgeConfig(
 )
 
 data class SkinRule(
-    val trigger: String = "dark_mode", // dark_mode | schedule | daily_rotate
+    val trigger: String = "dark_mode", // dark_mode | schedule | schedule_weekend | daily_rotate
     val theme: String = "night",
     val enabled: Boolean = false,
     /** For schedule: local-time window [startMinute, endMinute); -1 means unset. */
@@ -84,6 +106,10 @@ data class SkinRule(
     val endMinute: Int = -1,
     /** For daily_rotate: candidate design ids rotated by epoch day. */
     val themes: List<String> = emptyList(),
+    /** Bitmask Mon=bit0 … Sun=bit6; 127 = every day. */
+    val daysMask: Int = 127,
+    /** Additional windows encoded as "start-end" minutes of day, e.g. "1320-420". */
+    val windows: List<String> = emptyList(),
 )
 
 /** M0-configurable hook site; real obfuscated signatures are filled by on-device probing. */

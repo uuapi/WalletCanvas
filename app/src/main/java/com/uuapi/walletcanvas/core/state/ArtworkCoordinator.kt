@@ -46,18 +46,73 @@ class ArtworkCoordinator(
             return ApplyResult(false, "写入卡面图片失败，请检查 root 权限")
         }
         val previous = config.cards[cardKey]
+        val previousSlot = encodeSlots(previous?.listDesignId, previous?.tapDesignId)
+        val history = if (previousSlot != null) {
+            (previous?.history.orEmpty() + previousSlot).takeLast(5)
+        } else {
+            previous?.history.orEmpty()
+        }
         val nextDesign = CardDesign(
             cardKey = cardKey,
             listDesignId = if (slot == "list" || slot == "both") designId else previous?.listDesignId,
             tapDesignId = if (slot == "tap" || slot == "both") designId else previous?.tapDesignId,
             enabled = true,
             revision = (previous?.revision ?: 0L) + 1,
+            tag = previous?.tag.orEmpty(),
+            history = history,
         )
         val next = config.copy(cards = config.cards + (cardKey to nextDesign))
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入映射失败")
+        autoBackup(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.APPLY, "已应用设计「${spec.name}」", "卡片 $cardKey · $slot")
         ApplyResult(true, "已应用，正在重启 Wallet", nextDesign.revision)
+    }
+
+    /** Reverts the card to the previous slot mapping recorded in [CardDesign.history]. */
+    fun rollback(cardKey: String): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        val card = config.cards[cardKey] ?: return ApplyResult(false, "该卡片没有可回退的历史")
+        val last = card.history.lastOrNull() ?: return ApplyResult(false, "该卡片没有可回退的历史")
+        val (listId, tapId) = decodeSlots(last)
+        val updated = card.copy(
+            listDesignId = listId,
+            tapDesignId = tapId,
+            history = card.history.dropLast(1),
+            revision = card.revision + 1,
+        )
+        val next = config.copy(cards = config.cards + (cardKey to updated))
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入映射失败")
+        RootShell.forceStopWallet()
+        state.addEvent(TimelineKind.RESTORE, "已回退到上一个设计", cardKey)
+        ApplyResult(true, "已回退并重启 Wallet")
+    }
+
+    /** Sets a free-form label on a card mapping (used for search and grouping). */
+    fun setCardTag(cardKey: String, tag: String): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        val card = config.cards[cardKey] ?: return ApplyResult(false, "该卡片尚未套用设计")
+        val next = config.copy(cards = config.cards + (cardKey to card.copy(tag = tag.trim().take(16))))
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入标签失败，请检查 root 权限")
+        ApplyResult(true, "标签已保存")
+    }
+
+    private fun encodeSlots(listId: String?, tapId: String?): String? {
+        if (listId == null && tapId == null) return null
+        return "${listId.orEmpty()}|${tapId.orEmpty()}"
+    }
+
+    private fun decodeSlots(encoded: String): Pair<String?, String?> {
+        val parts = encoded.split('|', limit = 2)
+        return parts.getOrNull(0)?.ifBlank { null } to parts.getOrNull(1)?.ifBlank { null }
+    }
+
+    private fun autoBackup(config: BridgeConfig) {
+        runCatching {
+            if (state.autoBackupEnabled) {
+                state.writeBackup(BridgeStore.configToJson(config).toString(2))
+            }
+        }
     }
 
     fun restore(cardKey: String): ApplyResult = synchronized(lock) {
@@ -236,6 +291,7 @@ class ArtworkCoordinator(
         val current = bridge.readConfig()
         val next = imported.copy(version = current.version)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        autoBackup(next)
         state.autoSkinNewCards = next.autoSkinNewCards
         state.privacyMode = next.globalMode == "privacy"
         RootShell.forceStopWallet()
@@ -248,34 +304,40 @@ class ArtworkCoordinator(
     }
 
     /**
-     * Enables the `schedule` rule: 22:00–07:00 local time serves the built-in midnight design.
+     * Enables a schedule rule: 22:00–07:00 local time serves the built-in midnight design.
+     * When [weekendOnly] is true the rule only applies on Saturday/Sunday (trigger
+     * "schedule_weekend"), so both a daily and a weekend rule can coexist.
      */
-    fun setScheduleRule(enabled: Boolean): ApplyResult = synchronized(lock) {
+    fun setScheduleRule(enabled: Boolean, weekendOnly: Boolean = false): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
+        val trigger = if (weekendOnly) "schedule_weekend" else "schedule"
         val theme = ensureBuiltinDesign(config, DARK_THEME_ID, "Midnight", "midnight")
         val nextConfig = theme.second
-        val rules = nextConfig.rules.filterNot { it.trigger == "schedule" } + SkinRule(
-            trigger = "schedule",
+        val rules = nextConfig.rules.filterNot { it.trigger == trigger } + SkinRule(
+            trigger = trigger,
             theme = DARK_THEME_ID,
             enabled = enabled,
             startMinute = 22 * 60,
             endMinute = 7 * 60,
+            daysMask = if (weekendOnly) WEEKEND_MASK else 127,
+            windows = listOf("1320-420"),
         )
         val next = nextConfig.copy(rules = rules)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
         if (enabled) publishIfMissing(theme.first)
         RootShell.forceStopWallet()
-        state.addEvent(TimelineKind.STATUS, if (enabled) "已开启定时换肤（22:00–07:00）" else "已关闭定时换肤")
-        ApplyResult(true, if (enabled) "已开启定时换肤，正在重启 Wallet" else "已关闭定时换肤，正在重启 Wallet")
+        val label = if (weekendOnly) "周末定时换肤（22:00–07:00）" else "定时换肤（22:00–07:00）"
+        state.addEvent(TimelineKind.STATUS, if (enabled) "已开启$label" else "已关闭$label")
+        ApplyResult(true, if (enabled) "已开启$label，正在重启 Wallet" else "已关闭$label，正在重启 Wallet")
     }
 
     /**
-     * Enables the `daily_rotate` rule: rotates through the six built-in designs by epoch day.
+     * Enables the `daily_rotate` rule: rotates through the six classic built-in designs by epoch day.
      */
     fun setDailyRotateRule(enabled: Boolean): ApplyResult = synchronized(lock) {
         var config = bridge.readConfig()
         val themes = mutableListOf<String>()
-        DesignCatalog.ids.forEach { templateId ->
+        DesignCatalog.ids.take(6).forEach { templateId ->
             val id = "builtin_$templateId"
             val ensured = ensureBuiltinDesign(config, id, templateId.replaceFirstChar { it.uppercase() }, templateId)
             config = ensured.second
@@ -351,5 +413,7 @@ class ArtworkCoordinator(
     companion object {
         const val BUILTIN_FALLBACK_ID = "builtin_violet"
         const val DARK_THEME_ID = "builtin_midnight"
+        /** Sat + Sun bits in the Mon=bit0 … Sun=bit6 mask. */
+        const val WEEKEND_MASK = 0b1100000
     }
 }

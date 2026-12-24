@@ -84,7 +84,7 @@ class ArtworkResponder(private val bridge: BridgeStore) {
             if (!rule.enabled) continue
             val designId = when (rule.trigger) {
                 "dark_mode" -> if (isNightMode()) rule.theme else null
-                "schedule" -> if (inScheduleWindow(rule)) rule.theme else null
+                "schedule", "schedule_weekend" -> if (inScheduleWindow(rule)) rule.theme else null
                 "daily_rotate" -> if (rule.themes.isNotEmpty()) {
                     val index = (LocalDate.now().toEpochDay() % rule.themes.size).toInt()
                     rule.themes[index]
@@ -99,14 +99,31 @@ class ArtworkResponder(private val bridge: BridgeStore) {
     }
 
     private fun inScheduleWindow(rule: SkinRule): Boolean {
-        if (rule.startMinute < 0 || rule.endMinute < 0) return false
+        val windows = rule.windows.mapNotNull { raw ->
+            val parts = raw.split('-')
+            val start = parts.getOrNull(0)?.toIntOrNull()
+            val end = parts.getOrNull(1)?.toIntOrNull()
+            if (start != null && end != null) start to end else null
+        }.ifEmpty {
+            if (rule.startMinute >= 0 && rule.endMinute >= 0) listOf(rule.startMinute to rule.endMinute) else emptyList()
+        }
+        if (windows.isEmpty()) return false
         val cal = Calendar.getInstance()
         val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        return if (rule.startMinute <= rule.endMinute) {
-            now >= rule.startMinute && now < rule.endMinute
-        } else {
-            now >= rule.startMinute || now < rule.endMinute
+        for ((start, end) in windows) {
+            val crossesMidnight = start > end
+            val inWindow = if (!crossesMidnight) now >= start && now < end else now >= start || now < end
+            if (!inWindow) continue
+            // A window that crosses midnight belongs to the weekday it started on.
+            val dayOfWeek = if (crossesMidnight && now < end) {
+                Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }.get(Calendar.DAY_OF_WEEK)
+            } else {
+                cal.get(Calendar.DAY_OF_WEEK)
+            }
+            val bitIndex = (dayOfWeek + 5) % 7 // Mon=0 … Sun=6
+            if ((rule.daysMask shr bitIndex) and 1 == 1) return true
         }
+        return false
     }
 
     /** Records the outcome of one resolve call and flushes counters when due. */

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,8 +39,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -47,12 +50,14 @@ import com.uuapi.apkuikit.ApkUiKitText
 import com.uuapi.apkuikit.ApkUiTextRole
 import com.uuapi.apkuikit.StyleBottomSheet
 import com.uuapi.apkuikit.StyleButton
+import com.uuapi.apkuikit.StyleColorPicker
 import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.walletcanvas.core.artwork.ArtworkComposer
 import com.uuapi.walletcanvas.core.artwork.DesignCatalog
 import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.model.LayerSpec
+import com.uuapi.walletcanvas.core.model.MosaicRect
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,6 +67,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /**
  * Design editor: template or photo base, brightness/shade/card name, layers, original badge
@@ -93,6 +99,12 @@ fun DesignEditorScreen(
     var tintColor by remember { mutableIntStateOf(0) }
     var layers by remember { mutableStateOf(listOf<LayerSpec>()) }
     var selectedLayer by remember { mutableIntStateOf(-1) }
+    var gradientStart by remember { mutableIntStateOf(0xFF4F46E5.toInt()) }
+    var gradientEnd by remember { mutableIntStateOf(0xFF22D3EE.toInt()) }
+    var gradientAngle by remember { mutableFloatStateOf(45f) }
+    var showOriginal by remember { mutableStateOf(false) }
+    var mosaicRects by remember { mutableStateOf(listOf<MosaicRect>()) }
+    var selectedMosaic by remember { mutableIntStateOf(-1) }
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
 
@@ -110,12 +122,35 @@ fun DesignEditorScreen(
         originalPath = if (preserveOriginal) originalPath else null,
         tintColor = if (tintEnabled) tintColor else 0,
         accentFromCard = accent,
+        gradientStart = gradientStart,
+        gradientEnd = gradientEnd,
+        gradientAngle = gradientAngle,
+        mosaicRects = mosaicRects,
         updatedAt = updatedAt,
     )
 
     fun updateLayer(transform: (LayerSpec) -> LayerSpec) {
         if (selectedLayer !in layers.indices) return
         layers = layers.mapIndexed { index, layer -> if (index == selectedLayer) transform(layer) else layer }
+    }
+
+    fun updateMosaic(transform: (MosaicRect) -> MosaicRect) {
+        if (selectedMosaic !in mosaicRects.indices) return
+        mosaicRects = mosaicRects.mapIndexed { index, rect -> if (index == selectedMosaic) transform(rect) else rect }
+    }
+
+    fun applyRecipe(parsed: DesignSpec) {
+        templateId = parsed.templateId
+        photoPath = null
+        brightness = parsed.brightness
+        shade = parsed.shade
+        showName = parsed.showCardName
+        cardName = parsed.cardName
+        accent = parsed.accentFromCard
+        layers = parsed.layers
+        selectedLayer = -1
+        mosaicRects = parsed.mosaicRects
+        selectedMosaic = -1
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -147,12 +182,20 @@ fun DesignEditorScreen(
     LaunchedEffect(
         templateId, photoPath, brightness, shade, showName, cardName, accent,
         preserveOriginal, originalPath, tintEnabled, tintColor, layers,
+        gradientStart, gradientEnd, gradientAngle, showOriginal, mosaicRects,
     ) {
-        val spec = currentSpec("preview", updatedAt = 0L)
-        val bitmap = withContext(Dispatchers.IO) {
-            runCatching { ArtworkComposer.composeCard(spec, cardKey) }.getOrNull()
+        if (showOriginal && originalPath != null) {
+            val original = withContext(Dispatchers.IO) {
+                runCatching { BitmapFactory.decodeFile(originalPath) }.getOrNull()
+            }
+            preview = original?.asImageBitmap()
+        } else {
+            val spec = currentSpec("preview", updatedAt = 0L)
+            val bitmap = withContext(Dispatchers.IO) {
+                runCatching { ArtworkComposer.composeCard(spec, cardKey) }.getOrNull()
+            }
+            preview = bitmap?.asImageBitmap()
         }
-        preview = bitmap?.asImageBitmap()
     }
 
     fun exportAndShare() {
@@ -200,22 +243,32 @@ fun DesignEditorScreen(
 
             ApkUiKitText("底图", role = ApkUiTextRole.Note)
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                DesignCatalog.ids.take(3).forEach { id ->
-                    OutlinedButton(
-                        onClick = { templateId = id; photoPath = null },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(id.take(5), maxLines = 1) }
+            DesignCatalog.ids.chunked(4).forEach { rowIds ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    rowIds.forEach { id ->
+                        val selected = photoPath == null && templateId == id
+                        if (selected) {
+                            Button(onClick = { templateId = id; photoPath = null }, modifier = Modifier.weight(1f)) {
+                                Text(DesignCatalog.label(id).take(4), maxLines = 1)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { templateId = id; photoPath = null },
+                                modifier = Modifier.weight(1f),
+                            ) { Text(DesignCatalog.label(id).take(4), maxLines = 1) }
+                        }
+                    }
+                    repeat(4 - rowIds.size) { Spacer(Modifier.weight(1f)) }
                 }
+                Spacer(Modifier.height(6.dp))
             }
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                DesignCatalog.ids.drop(3).forEach { id ->
-                    OutlinedButton(
-                        onClick = { templateId = id; photoPath = null },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(id.take(5), maxLines = 1) }
-                }
+            if (templateId == "gradient" && photoPath == null) {
+                ApkUiKitText("起始色", role = ApkUiTextRole.Note)
+                StyleColorPicker(color = Color(gradientStart), onColorChange = { gradientStart = it.toArgb() })
+                ApkUiKitText("结束色", role = ApkUiTextRole.Note)
+                StyleColorPicker(color = Color(gradientEnd), onColorChange = { gradientEnd = it.toArgb() })
+                ApkUiKitText("渐变角度 ${gradientAngle.toInt()}°", role = ApkUiTextRole.Note)
+                Slider(value = gradientAngle, onValueChange = { gradientAngle = it }, valueRange = 0f..360f)
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -289,6 +342,16 @@ fun DesignEditorScreen(
                         }
                     },
                 )
+            }
+            if (originalPath != null) {
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        ApkUiKitText("预览原图", role = ApkUiTextRole.ActionLabel)
+                        ApkUiKitText("切换查看下载的原始卡面，便于对比徽标与圆角", role = ApkUiTextRole.Note)
+                    }
+                    Switch(checked = showOriginal, onCheckedChange = { showOriginal = it })
+                }
             }
             if (tintColor != 0) {
                 Spacer(Modifier.height(6.dp))
@@ -372,6 +435,23 @@ fun DesignEditorScreen(
                     )
                     ApkUiKitText("字号 ${"%.2f".format(layer.size)}", role = ApkUiTextRole.Note)
                     Slider(value = layer.size, onValueChange = { v -> updateLayer { it.copy(size = v) } }, valueRange = 0.03f..0.15f)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        ApkUiKitText("粗体", role = ApkUiTextRole.Note, modifier = Modifier.weight(1f))
+                        Switch(checked = layer.bold, onCheckedChange = { v -> updateLayer { it.copy(bold = v) } })
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        ApkUiKitText("文字阴影", role = ApkUiTextRole.Note, modifier = Modifier.weight(1f))
+                        Switch(checked = layer.shadow, onCheckedChange = { v -> updateLayer { it.copy(shadow = v) } })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("left" to "左对齐", "center" to "居中", "right" to "右对齐").forEach { (value, label) ->
+                            if (layer.align == value) {
+                                Button(onClick = { updateLayer { it.copy(align = value) } }, modifier = Modifier.weight(1f)) { Text(label) }
+                            } else {
+                                OutlinedButton(onClick = { updateLayer { it.copy(align = value) } }, modifier = Modifier.weight(1f)) { Text(label) }
+                            }
+                        }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
@@ -381,6 +461,44 @@ fun DesignEditorScreen(
                         TextButton(onClick = { updateLayer { it.copy(color = color) } }) { Text(label) }
                     }
                 }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            ApkUiKitText("打码区域（${mosaicRects.size}）", role = ApkUiTextRole.Note)
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = {
+                    mosaicRects = mosaicRects + MosaicRect()
+                    selectedMosaic = mosaicRects.lastIndex
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("添加打码区域（底图马赛克）") }
+            mosaicRects.forEachIndexed { index, rect ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { selectedMosaic = index }) {
+                        Text(
+                            (if (selectedMosaic == index) "● " else "○ ") +
+                                "区域 ${index + 1} · ${"%.2f".format(rect.x)},${"%.2f".format(rect.y)}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        mosaicRects = mosaicRects.filterIndexed { i, _ -> i != index }
+                        if (selectedMosaic == index) selectedMosaic = -1 else if (selectedMosaic > index) selectedMosaic--
+                    }) { Text("删除") }
+                }
+            }
+            if (selectedMosaic in mosaicRects.indices) {
+                val rect = mosaicRects[selectedMosaic]
+                ApkUiKitText("X ${"%.2f".format(rect.x)}", role = ApkUiTextRole.Note)
+                Slider(value = rect.x, onValueChange = { v -> updateMosaic { it.copy(x = v) } }, valueRange = 0f..1f)
+                ApkUiKitText("Y ${"%.2f".format(rect.y)}", role = ApkUiTextRole.Note)
+                Slider(value = rect.y, onValueChange = { v -> updateMosaic { it.copy(y = v) } }, valueRange = 0f..1f)
+                ApkUiKitText("宽 ${"%.2f".format(rect.w)}", role = ApkUiTextRole.Note)
+                Slider(value = rect.w, onValueChange = { v -> updateMosaic { it.copy(w = v) } }, valueRange = 0.05f..1f)
+                ApkUiKitText("高 ${"%.2f".format(rect.h)}", role = ApkUiTextRole.Note)
+                Slider(value = rect.h, onValueChange = { v -> updateMosaic { it.copy(h = v) } }, valueRange = 0.03f..1f)
             }
 
             Spacer(Modifier.height(12.dp))
@@ -396,25 +514,32 @@ fun DesignEditorScreen(
                 OutlinedButton(
                     onClick = {
                         val text = readClipboard(context)
-                        val parsed = runCatching { recipeFromJson(text) }.getOrNull()
+                        val parsed = runCatching { parseRecipe(text) }.getOrNull()
                         if (parsed == null) {
                             toast.error("剪贴板里没有有效配方")
                         } else {
-                            templateId = parsed.templateId
-                            photoPath = null
-                            brightness = parsed.brightness
-                            shade = parsed.shade
-                            showName = parsed.showCardName
-                            cardName = parsed.cardName
-                            accent = parsed.accentFromCard
-                            layers = parsed.layers
-                            selectedLayer = -1
+                            applyRecipe(parsed)
                             toast.success("已导入配方")
                         }
                     },
                     modifier = Modifier.weight(1f),
                 ) { Text("粘贴配方") }
             }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    val json = recipeToJson(currentSpec("recipe", System.currentTimeMillis()))
+                    val link = "walletcanvas://recipe?data=" + URLEncoder.encode(json, "UTF-8")
+                    runCatching {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, link)
+                        }
+                        context.startActivity(Intent.createChooser(send, "分享配方链接"))
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("分享配方链接（walletcanvas://recipe）") }
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = { exportAndShare() },
@@ -449,7 +574,7 @@ fun DesignEditorScreen(
     }
 }
 
-private fun recipeToJson(spec: DesignSpec): String = JSONObject().apply {
+internal fun recipeToJson(spec: DesignSpec): String = JSONObject().apply {
     put("templateId", spec.templateId.takeIf { it != "custom" } ?: "violet")
     put("brightness", spec.brightness.toDouble())
     put("shade", spec.shade.toDouble())
@@ -462,12 +587,22 @@ private fun recipeToJson(spec: DesignSpec): String = JSONObject().apply {
                 put("name", l.name); put("kind", l.kind); put("text", l.text)
                 put("x", l.x.toDouble()); put("y", l.y.toDouble()); put("scale", l.scale.toDouble())
                 put("alpha", l.alpha.toDouble()); put("color", l.color); put("size", l.size.toDouble())
+                put("bold", l.bold); put("shadow", l.shadow); put("align", l.align)
+            })
+        }
+    })
+    put("mosaicRects", JSONArray().apply {
+        spec.mosaicRects.forEach { r ->
+            put(JSONObject().apply {
+                put("x", r.x.toDouble()); put("y", r.y.toDouble())
+                put("w", r.w.toDouble()); put("h", r.h.toDouble())
             })
         }
     })
 }.toString(2)
 
-private fun recipeFromJson(text: String): DesignSpec {
+/** Parses a recipe JSON (from the clipboard or a walletcanvas://recipe link) into a DesignSpec. */
+internal fun parseRecipe(text: String): DesignSpec? = runCatching {
     val o = JSONObject(text)
     val layers = mutableListOf<LayerSpec>()
     o.optJSONArray("layers")?.let { arr ->
@@ -483,10 +618,25 @@ private fun recipeFromJson(text: String): DesignSpec {
                 alpha = v.optDouble("alpha", 1.0).toFloat(),
                 color = v.optInt("color", -1),
                 size = v.optDouble("size", 0.06).toFloat(),
+                bold = v.optBoolean("bold", true),
+                shadow = v.optBoolean("shadow", false),
+                align = v.optString("align", "left"),
             )
         }
     }
-    return DesignSpec(
+    val mosaicRects = mutableListOf<MosaicRect>()
+    o.optJSONArray("mosaicRects")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val v = arr.getJSONObject(i)
+            mosaicRects += MosaicRect(
+                x = v.optDouble("x", 0.55).toFloat(),
+                y = v.optDouble("y", 0.72).toFloat(),
+                w = v.optDouble("w", 0.35).toFloat(),
+                h = v.optDouble("h", 0.12).toFloat(),
+            )
+        }
+    }
+    DesignSpec(
         id = "recipe",
         name = "recipe",
         templateId = o.optString("templateId", "violet").takeIf { it in DesignCatalog.ids } ?: "violet",
@@ -496,8 +646,9 @@ private fun recipeFromJson(text: String): DesignSpec {
         showCardName = o.optBoolean("showCardName", true),
         cardName = o.optString("cardName", ""),
         accentFromCard = o.optBoolean("accentFromCard", false),
+        mosaicRects = mosaicRects,
     )
-}
+}.getOrNull()
 
 private fun copyToClipboard(context: Context, text: String) {
     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

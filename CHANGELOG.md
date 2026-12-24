@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.4
+
+- 模板库从 6 套扩到 13 套：新增 `stripe` / `dots` / `grid` / `wave` / `diagonal` / `mesh` 程序化图案与 `gradient` 自定义双色渐变（起止色选择器 + 角度滑杆，`DesignSpec.gradientStart/End/Angle`）。
+- 文字图层支持粗体、阴影与左 / 中 / 右对齐（`LayerSpec.bold/shadow/align`）；卡名叠加带阴影。
+- 新增局部打码：`DesignSpec.mosaicRects` + 合成器 `pixelateRegion()` 块状马赛克，编辑器可增删并调节位置与尺寸。
+- 编辑器支持「预览原图」切换，对比原卡与合成结果。
+- 场景规则升级：`SkinRule` 增加 `daysMask` 与 `windows`；新增「周末定时换肤」（`schedule_weekend`），跨午夜窗口按起始日判定星期。
+- 新增设计版本历史与回退：`CardDesign.history` 保留最近 5 次映射，卡片页「回退」调用 `coordinator.rollback()`。
+- 新增卡片标签（`CardDesign.tag`，参与搜索）与批量套用面板（先选模板与槽位）。
+- 新增自动本地备份：`StateStore.writeBackup()` 写入 `Download/WalletCanvas/backups/` 并保留最近 10 份，默认开启。
+- 新增 App 快捷方式（隐私素卡 / 卡片页 / Hook 位点）、桌面小组件 `StatusWidgetProvider`、深链 `walletcanvas://recipe?data=...` 导入配方。
+- 状态页新增「重启 Wallet」与「清空已识别 URL」。
+
 ## 0.1.3
 
 - 新增智能位点推荐：自动位点命中已映射 URL 时读取调用栈，反推 Wallet 包下首个栈帧的方法签名写入 `status.json` 的 `suggestedSites`，状态页可单个或全部采用。

@@ -279,6 +279,30 @@ fun LazyListScope.StatusScreen(
                 } else "暂无",
                 onClick = onRefresh,
             )
+            RowDivider()
+            SettingsActionRow(
+                icon = android.R.drawable.ic_menu_rotate,
+                title = "重启 Wallet",
+                summary = "强制停止 Google Wallet，下次打开重新加载模块与卡面",
+                onClick = {
+                    runAction {
+                        val r = RootShell.forceStopWallet()
+                        ApplyResult(r.ok, if (r.ok) "已重启 Wallet" else "重启失败：${r.stderr.take(60)}")
+                    }
+                },
+            )
+            RowDivider()
+            SettingsActionRow(
+                icon = android.R.drawable.ic_menu_close_clear_cancel,
+                title = "清空已识别 URL",
+                summary = "清空 seen.json，重新打开 Wallet 浏览卡片可重新识别",
+                onClick = {
+                    runAction {
+                        val ok = bridge.clearSeen()
+                        ApplyResult(ok, if (ok) "已清空已识别 URL" else "清空失败，请检查 root 权限")
+                    }
+                },
+            )
         }
         Spacer(Modifier.height(96.dp))
     }
