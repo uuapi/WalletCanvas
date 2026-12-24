@@ -95,7 +95,9 @@ object ArtworkComposer {
         val original = spec.originalPath?.let { path ->
             runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
         }
-        val badge = if (spec.preserveOriginalBadge && original != null) cropTopBand(original) else null
+        val badge = if (spec.preserveOriginalBadge && original != null) {
+            cropTopBand(original, spec.badgeTopFraction)
+        } else null
         return compose(
             spec = spec,
             original = original,
@@ -115,8 +117,8 @@ object ArtworkComposer {
         )
     }
 
-    private fun cropTopBand(src: Bitmap): Bitmap {
-        val h = (src.height * 0.24f).toInt().coerceAtLeast(1)
+    private fun cropTopBand(src: Bitmap, fraction: Float): Bitmap {
+        val h = (src.height * fraction.coerceIn(0.06f, 0.6f)).toInt().coerceAtLeast(1)
         return Bitmap.createBitmap(src, 0, 0, src.width, h)
     }
 
@@ -261,9 +263,12 @@ object ArtworkComposer {
             alpha = (layer.alpha.coerceIn(0f, 1f) * 255).toInt()
             color = layer.color
         }
+        canvas.save()
+        canvas.translate(layer.x * w, layer.y * h)
+        if (layer.rotation != 0f) canvas.rotate(layer.rotation)
         when (layer.kind) {
             "text" -> {
-                if (layer.text.isBlank()) return
+                if (layer.text.isBlank()) { canvas.restore(); return }
                 paint.textSize = h * layer.size.coerceIn(0.02f, 0.3f)
                 paint.isFakeBoldText = layer.bold
                 paint.typeface = when (layer.typeface) {
@@ -277,21 +282,31 @@ object ArtworkComposer {
                 }
                 val textWidth = paint.measureText(layer.text)
                 val startX = when (layer.align) {
-                    "center" -> layer.x * w - textWidth / 2f
-                    "right" -> layer.x * w - textWidth
-                    else -> layer.x * w
+                    "center" -> -textWidth / 2f
+                    "right" -> -textWidth
+                    else -> 0f
                 }
-                canvas.drawText(layer.text, startX, layer.y * h, paint)
+                canvas.drawText(layer.text, startX, 0f, paint)
             }
-            "dot" -> canvas.drawCircle(layer.x * w, layer.y * h, h * 0.08f * layer.scale, paint)
+            "dot" -> canvas.drawCircle(0f, 0f, h * 0.08f * layer.scale, paint)
+            "image" -> {
+                val bmp = layer.imagePath?.let { path ->
+                    runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
+                }
+                if (bmp != null) {
+                    val dstWidth = w * 0.3f * layer.scale
+                    val dstHeight = dstWidth * bmp.height / bmp.width
+                    val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = paint.alpha }
+                    canvas.drawBitmap(bmp, null, RectF(0f, 0f, dstWidth, dstHeight), imgPaint)
+                }
+            }
             else -> {
-                val left = layer.x * w
-                val top = layer.y * h
                 val width = w * 0.28f * layer.scale
                 val height = h * 0.1f * layer.scale
-                canvas.drawRoundRect(RectF(left, top, left + width, top + height), height / 2f, height / 2f, paint)
+                canvas.drawRoundRect(RectF(0f, 0f, width, height), height / 2f, height / 2f, paint)
             }
         }
+        canvas.restore()
     }
 
     /** Pixelates a fractional rectangle in place using 16px blocks (redaction mosaic). */
@@ -362,7 +377,8 @@ object ArtworkComposer {
 object DesignCatalog {
     val ids = listOf(
         "violet", "midnight", "aurora", "ocean", "holo", "pearl",
-        "stripe", "dots", "grid", "wave", "diagonal", "mesh", "gradient",
+        "stripe", "dots", "grid", "wave", "diagonal", "mesh",
+        "carbon", "noise", "prism", "gradient",
     )
 
     fun label(id: String): String = when (id) {
@@ -378,6 +394,9 @@ object DesignCatalog {
         "wave" -> "波浪"
         "diagonal" -> "斜切"
         "mesh" -> "弥散"
+        "carbon" -> "碳纤"
+        "noise" -> "颗粒"
+        "prism" -> "棱镜"
         "gradient" -> "自定义渐变"
         else -> id
     }
@@ -415,6 +434,9 @@ object DesignCatalog {
             "wave" -> intArrayOf(0xFF1E1B4B.toInt(), 0xFF4338CA.toInt(), 0xFFF472B6.toInt())
             "diagonal" -> intArrayOf(0xFF7C2D12.toInt(), 0xFFEA580C.toInt(), 0xFFFDE68A.toInt())
             "mesh" -> intArrayOf(0xFF312E81.toInt(), 0xFFDB2777.toInt(), 0xFF22D3EE.toInt())
+            "carbon" -> intArrayOf(0xFF0B0F19.toInt(), 0xFF1F2937.toInt(), 0xFF4B5563.toInt())
+            "noise" -> intArrayOf(0xFF111827.toInt(), 0xFF1E293B.toInt(), 0xFF94A3B8.toInt())
+            "prism" -> intArrayOf(0xFF0F172A.toInt(), 0xFF7C3AED.toInt(), 0xFFF472B6.toInt())
             "gradient" -> intArrayOf(0xFF4F46E5.toInt(), 0xFF22D3EE.toInt(), 0xFFA78BFA.toInt())
             else -> intArrayOf(0xFF4C1D95.toInt(), 0xFF7C3AED.toInt(), 0xFFC084FC.toInt())
         }
@@ -500,6 +522,52 @@ object DesignCatalog {
                         shader = RadialGradient(cx, cy, w * 0.45f, soft, Color.TRANSPARENT, Shader.TileMode.CLAMP)
                     }
                     c.drawCircle(cx, cy, w * 0.45f, p)
+                }
+            }
+            "carbon" -> {
+                val light = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = colors[2]
+                    alpha = 34
+                    strokeWidth = h * 0.012f
+                }
+                val step = w / 26f
+                var x = -h.toFloat()
+                while (x < w + h) {
+                    c.drawLine(x, 0f, x + h * 0.6f, h.toFloat(), light)
+                    c.drawLine(x + h * 0.6f, 0f, x, h.toFloat(), light)
+                    x += step
+                }
+            }
+            "noise" -> {
+                val random = java.util.Random(0x5EEDL)
+                val grain = Paint(Paint.ANTI_ALIAS_FLAG)
+                for (i in 0 until 1400) {
+                    val gx = random.nextFloat() * w
+                    val gy = random.nextFloat() * h
+                    val bright = random.nextBoolean()
+                    grain.color = if (bright) Color.WHITE else Color.BLACK
+                    grain.alpha = 14 + random.nextInt(26)
+                    c.drawCircle(gx, gy, h * (0.002f + random.nextFloat() * 0.006f), grain)
+                }
+            }
+            "prism" -> {
+                val bands = listOf(
+                    colors[2] to 0.14f,
+                    Color.argb(90, 34, 211, 238) to 0.1f,
+                    Color.argb(80, 250, 204, 21) to 0.08f,
+                )
+                var offset = w * 0.05f
+                bands.forEach { (color, widthFraction) ->
+                    val band = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+                    val path = Path().apply {
+                        moveTo(offset, 0f)
+                        lineTo(offset + w * widthFraction, 0f)
+                        lineTo(offset + w * widthFraction - h * 0.5f, h.toFloat())
+                        lineTo(offset - h * 0.5f, h.toFloat())
+                        close()
+                    }
+                    c.drawPath(path, band)
+                    offset += w * widthFraction * 1.6f
                 }
             }
         }

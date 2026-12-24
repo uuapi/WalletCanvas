@@ -26,7 +26,7 @@ data class LayerSpec(
     val y: Float = 0f,
     val scale: Float = 1f,
     val alpha: Float = 1f,
-    /** shape | text | dot */
+    /** shape | text | dot | image */
     val kind: String = "shape",
     val text: String = "",
     val color: Int = -1,
@@ -38,6 +38,10 @@ data class LayerSpec(
     val align: String = "left",
     /** sans | serif | monospace | cursive */
     val typeface: String = "sans",
+    /** Rotation in degrees around the layer anchor point. */
+    val rotation: Float = 0f,
+    /** App-private image path for kind = image (sticker). */
+    val imagePath: String? = null,
 )
 
 /** Fractional rectangle (0..1 of card size) redacted with a mosaic before layers are drawn. */
@@ -80,6 +84,8 @@ data class DesignSpec(
     val borderColor: Int = 0,
     /** Outline width as a fraction of card height; 0 = no border. */
     val borderWidth: Float = 0f,
+    /** Top fraction of the original card art kept as badge overlay (0.08–0.5). */
+    val badgeTopFraction: Float = 0.24f,
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
@@ -103,6 +109,8 @@ data class BridgeConfig(
     val version: Int = 1,
     val globalMode: String = "normal", // normal | privacy | demo
     val activeTheme: String = "default",
+    /** Fill colour of the privacy card (ARGB); 0 = built-in default #262A32. */
+    val privacyColor: Int = 0,
     val cards: Map<String, CardDesign> = emptyMap(),
     val designs: Map<String, DesignSpec> = emptyMap(),
     val autoSkinNewCards: Boolean = false,

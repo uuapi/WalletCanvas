@@ -1,8 +1,10 @@
 package com.uuapi.walletcanvas.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -70,6 +72,7 @@ fun LazyListScope.CardsScreen(
         var slot by remember { mutableStateOf("list") }
         var query by remember { mutableStateOf("") }
         var filter by remember { mutableStateOf("all") }
+        var selectedTag by remember { mutableStateOf<String?>(null) }
         var showBatch by remember { mutableStateOf(false) }
         var batchSlot by remember { mutableStateOf("list") }
         var tagDraft by remember { mutableStateOf("") }
@@ -164,6 +167,24 @@ fun LazyListScope.CardsScreen(
                 }
             }
             Spacer(Modifier.height(8.dp))
+            val allTags = snap.seen
+                .mapNotNull { e -> snap.config.cards[e.sha256]?.tag?.takeIf { it.isNotBlank() } }
+                .distinct()
+            if (allTags.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                ) {
+                    (listOf<String?>(null) + allTags).forEach { tag ->
+                        if (selectedTag == tag) {
+                            Button(onClick = { selectedTag = tag }) { Text(tag ?: "全部标签") }
+                        } else {
+                            OutlinedButton(onClick = { selectedTag = tag }) { Text(tag ?: "全部标签") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             val visible = snap.seen.filter { entry ->
                 val card = snap.config.cards[entry.sha256]
                 val mapped = card?.enabled == true && (card.listDesignId != null || card.tapDesignId != null)
@@ -172,6 +193,7 @@ fun LazyListScope.CardsScreen(
                     "raw" -> !mapped
                     else -> true
                 }
+                val matchesTag = selectedTag == null || card?.tag == selectedTag
                 val q = query.trim().lowercase()
                 val matchesQuery = q.isEmpty() ||
                     entry.label.lowercase().contains(q) ||
@@ -179,7 +201,7 @@ fun LazyListScope.CardsScreen(
                     entry.context.lowercase().contains(q) ||
                     entry.url.lowercase().contains(q) ||
                     card?.tag?.lowercase()?.contains(q) == true
-                matchesFilter && matchesQuery
+                matchesFilter && matchesTag && matchesQuery
             }
             if (visible.isEmpty()) {
                 GroupCard {

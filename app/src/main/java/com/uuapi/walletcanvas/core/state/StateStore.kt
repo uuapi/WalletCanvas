@@ -36,6 +36,21 @@ class StateStore(context: Context) {
         get() = prefs.getBoolean("auto_backup", true)
         set(value) = prefs.edit().putBoolean("auto_backup", value).apply()
 
+    /** Requires device credential (PIN / pattern / biometric) before showing the app. */
+    var appLockEnabled: Boolean
+        get() = prefs.getBoolean("app_lock", false)
+        set(value) = prefs.edit().putBoolean("app_lock", value).apply()
+
+    /** Sets FLAG_SECURE so screenshots and recents thumbnails are blocked. */
+    var secureScreen: Boolean
+        get() = prefs.getBoolean("secure_screen", false)
+        set(value) = prefs.edit().putBoolean("secure_screen", value).apply()
+
+    /** Whether the first-run guide has been dismissed. */
+    var onboardingDone: Boolean
+        get() = prefs.getBoolean("onboarding_done", false)
+        set(value) = prefs.edit().putBoolean("onboarding_done", value).apply()
+
     /** Template ids the user starred in the design editor. */
     var favoriteTemplates: Set<String>
         get() = prefs.getStringSet("fav_templates", emptySet())?.toSet() ?: emptySet()

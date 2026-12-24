@@ -157,6 +157,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             put("version", c.version)
             put("globalMode", c.globalMode)
             put("activeTheme", c.activeTheme)
+            put("privacyColor", c.privacyColor)
             put("autoSkinNewCards", c.autoSkinNewCards)
             put("autoImageLoaderHook", c.autoImageLoaderHook)
             put("cards", JSONObject().apply {
@@ -242,6 +243,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                 version = o.optInt("version", 1),
                 globalMode = o.optString("globalMode", "normal"),
                 activeTheme = o.optString("activeTheme", "default"),
+                privacyColor = o.optInt("privacyColor", 0),
                 cards = cards,
                 designs = designs,
                 autoSkinNewCards = o.optBoolean("autoSkinNewCards"),
@@ -265,6 +267,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             put("photoRotation", d.photoRotation); put("photoFlip", d.photoFlip)
             put("shine", d.shine); put("borderColor", d.borderColor)
             put("borderWidth", d.borderWidth.toDouble())
+            put("badgeTopFraction", d.badgeTopFraction.toDouble())
             put("mosaicRects", JSONArray().apply {
                 d.mosaicRects.forEach { r -> put(JSONObject().apply {
                     put("x", r.x.toDouble()); put("y", r.y.toDouble())
@@ -279,6 +282,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                     put("kind", l.kind); put("text", l.text); put("color", l.color); put("size", l.size)
                     put("bold", l.bold); put("shadow", l.shadow); put("align", l.align)
                     put("typeface", l.typeface)
+                    put("rotation", l.rotation.toDouble()); put("imagePath", l.imagePath)
                 }) }
             })
         }
@@ -303,6 +307,8 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                         shadow = v.optBoolean("shadow", false),
                         align = v.optString("align", "left"),
                         typeface = v.optString("typeface", "sans"),
+                        rotation = v.optDouble("rotation", 0.0).toFloat(),
+                        imagePath = v.optString("imagePath").ifBlank { null },
                     )
                 }
             }
@@ -341,6 +347,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                 shine = o.optBoolean("shine", false),
                 borderColor = o.optInt("borderColor", 0),
                 borderWidth = o.optDouble("borderWidth", 0.0).toFloat(),
+                badgeTopFraction = o.optDouble("badgeTopFraction", 0.24).toFloat(),
                 updatedAt = o.optLong("updatedAt"),
             )
         }

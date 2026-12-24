@@ -106,7 +106,7 @@ class ArtworkCoordinator(
             ?: return ApplyResult(false, "请先为该卡片套用一次设计")
         if (hidden) {
             val path = "${RootShell.BRIDGE_DIR}/artworks/__privacy.png"
-            if (!bridge.existsAbsolute(path)) writeSpecialArtwork("privacy")
+            if (!bridge.existsAbsolute(path)) writeSpecialArtwork("privacy", config.privacyColor)
         }
         val next = config.copy(cards = config.cards + (cardKey to card.copy(hidden = hidden)))
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
@@ -268,7 +268,7 @@ class ArtworkCoordinator(
 
     fun setGlobalMode(mode: String): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
-        if (mode == "privacy" || mode == "demo") writeSpecialArtwork(mode)
+        if (mode == "privacy" || mode == "demo") writeSpecialArtwork(mode, config.privacyColor)
         if (!bridge.writeConfig(config.copy(globalMode = mode))) return ApplyResult(false, "写入失败")
         state.privacyMode = mode == "privacy"
         RootShell.forceStopWallet()
@@ -405,7 +405,7 @@ class ArtworkCoordinator(
         if (mode == "privacy" || mode == "demo") {
             val path = "${RootShell.BRIDGE_DIR}/artworks/__$mode.png"
             if (!bridge.existsAbsolute(path)) {
-                writeSpecialArtwork(mode)
+                writeSpecialArtwork(mode, config.privacyColor)
                 fixed++
             }
         }
@@ -522,12 +522,28 @@ class ArtworkCoordinator(
             a.methodName == b.methodName &&
             a.parameterTypes.joinToString(",") == b.parameterTypes.joinToString(",")
 
-    private fun writeSpecialArtwork(mode: String) {
+    /** Changes the privacy card fill colour and regenerates artworks/__privacy.png. */
+    fun setPrivacyColor(color: Int): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        val next = config.copy(privacyColor = color)
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        writeSpecialArtwork("privacy", color)
+        RootShell.forceStopWallet()
+        state.addEvent(TimelineKind.STATUS, "已更新隐私素卡颜色", "#%06X".format(color and 0xFFFFFF))
+        ApplyResult(true, "隐私素卡颜色已更新并重启 Wallet")
+    }
+
+    private fun writeSpecialArtwork(mode: String, privacyColor: Int = 0) {
         val bmp = Bitmap.createBitmap(
             ArtworkComposer.DEFAULT_WIDTH, ArtworkComposer.DEFAULT_HEIGHT, Bitmap.Config.ARGB_8888,
         )
         val canvas = android.graphics.Canvas(bmp)
-        canvas.drawColor(if (mode == "privacy") 0xFF262A32.toInt() else 0xFF1E3A5F.toInt())
+        val fill = if (mode == "privacy") {
+            if (privacyColor != 0) privacyColor else 0xFF262A32.toInt()
+        } else {
+            0xFF1E3A5F.toInt()
+        }
+        canvas.drawColor(fill)
         if (mode == "demo") {
             val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 color = android.graphics.Color.WHITE

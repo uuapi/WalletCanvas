@@ -95,6 +95,7 @@ private data class EditorSnapshot(
     val shine: Boolean,
     val borderColor: Int,
     val borderWidth: Float,
+    val badgeTopFraction: Float,
 )
 
 /**
@@ -139,6 +140,7 @@ fun DesignEditorScreen(
     var shine by remember { mutableStateOf(false) }
     var borderColor by remember { mutableIntStateOf(0) }
     var borderWidth by remember { mutableFloatStateOf(0.012f) }
+    var badgeTopFraction by remember { mutableFloatStateOf(0.24f) }
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
     var undoStack by remember { mutableStateOf(listOf<EditorSnapshot>()) }
@@ -151,7 +153,7 @@ fun DesignEditorScreen(
         templateId, photoPath, brightness, shade, showName, cardName, accent,
         preserveOriginal, originalPath, tintEnabled, tintColor, layers, selectedLayer,
         gradientStart, gradientEnd, gradientAngle, showOriginal, mosaicRects, selectedMosaic,
-        photoRotation, photoFlip, shine, borderColor, borderWidth,
+        photoRotation, photoFlip, shine, borderColor, borderWidth, badgeTopFraction,
     )
 
     fun restore(s: EditorSnapshot) {
@@ -179,6 +181,7 @@ fun DesignEditorScreen(
         shine = s.shine
         borderColor = s.borderColor
         borderWidth = s.borderWidth
+        badgeTopFraction = s.badgeTopFraction
     }
 
     fun pushUndo() {
@@ -233,6 +236,7 @@ fun DesignEditorScreen(
         shine = shine,
         borderColor = if (borderColor != 0) borderColor else 0,
         borderWidth = if (borderColor != 0) borderWidth else 0f,
+        badgeTopFraction = badgeTopFraction,
         updatedAt = updatedAt,
     )
 
@@ -292,11 +296,42 @@ fun DesignEditorScreen(
         }
     }
 
+    val stickerPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val copied = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val dir = File(context.filesDir, "stickers").apply { mkdirs() }
+                        val dest = File(dir, "sticker_${System.currentTimeMillis()}.img")
+                        val input = context.contentResolver.openInputStream(uri) ?: error("无法打开图片")
+                        input.use { src -> dest.outputStream().use { src.copyTo(it) } }
+                        dest.absolutePath
+                    }.getOrNull()
+                }
+                if (copied != null) {
+                    pushUndo()
+                    layers = layers + LayerSpec(
+                        name = "贴纸",
+                        kind = "image",
+                        imagePath = copied,
+                        x = 0.1f,
+                        y = 0.1f,
+                        scale = 1f,
+                    )
+                    selectedLayer = layers.lastIndex
+                    toast.success("贴纸已添加")
+                } else {
+                    toast.error("导入贴纸失败")
+                }
+            }
+        }
+    }
+
     LaunchedEffect(
         templateId, photoPath, brightness, shade, showName, cardName, accent,
         preserveOriginal, originalPath, tintEnabled, tintColor, layers,
         gradientStart, gradientEnd, gradientAngle, showOriginal, mosaicRects,
-        photoRotation, photoFlip, shine, borderColor, borderWidth,
+        photoRotation, photoFlip, shine, borderColor, borderWidth, badgeTopFraction,
     ) {
         if (showOriginal && originalPath != null) {
             val original = withContext(Dispatchers.IO) {
@@ -518,6 +553,15 @@ fun DesignEditorScreen(
                     },
                 )
             }
+            if (preserveOriginal && originalPath != null) {
+                ApkUiKitText("徽标保留比例 ${(badgeTopFraction * 100).toInt()}%", role = ApkUiTextRole.Note)
+                Slider(
+                    value = badgeTopFraction,
+                    onValueChange = { beginSlider(); badgeTopFraction = it },
+                    onValueChangeFinished = { endSlider() },
+                    valueRange = 0.08f..0.5f,
+                )
+            }
             if (originalPath != null) {
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -587,6 +631,7 @@ fun DesignEditorScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = {
+                        pushUndo()
                         layers = layers + LayerSpec(name = "文字", kind = "text", text = "TEXT", x = 0.07f, y = 0.2f, size = 0.07f, color = -1)
                         selectedLayer = layers.lastIndex
                     },
@@ -594,6 +639,7 @@ fun DesignEditorScreen(
                 ) { Text("加文字") }
                 OutlinedButton(
                     onClick = {
+                        pushUndo()
                         layers = layers + LayerSpec(name = "色块", kind = "shape", x = 0.1f, y = 0.75f, color = -1)
                         selectedLayer = layers.lastIndex
                     },
@@ -601,11 +647,16 @@ fun DesignEditorScreen(
                 ) { Text("加色块") }
                 OutlinedButton(
                     onClick = {
+                        pushUndo()
                         layers = layers + LayerSpec(name = "圆点", kind = "dot", x = 0.86f, y = 0.8f, color = -1)
                         selectedLayer = layers.lastIndex
                     },
                     modifier = Modifier.weight(1f),
                 ) { Text("加圆点") }
+                OutlinedButton(
+                    onClick = { stickerPicker.launch("image/*") },
+                    modifier = Modifier.weight(1f),
+                ) { Text("加贴纸") }
             }
             layers.forEachIndexed { index, layer ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -634,6 +685,11 @@ fun DesignEditorScreen(
                 Slider(value = layer.scale, onValueChange = { v -> updateLayer { it.copy(scale = v) } }, valueRange = 0.3f..3f)
                 ApkUiKitText("透明 ${"%.2f".format(layer.alpha)}", role = ApkUiTextRole.Note)
                 Slider(value = layer.alpha, onValueChange = { v -> updateLayer { it.copy(alpha = v) } }, valueRange = 0f..1f)
+                ApkUiKitText("旋转 ${layer.rotation.toInt()}°", role = ApkUiTextRole.Note)
+                Slider(value = layer.rotation, onValueChange = { v -> updateLayer { it.copy(rotation = v) } }, valueRange = 0f..360f)
+                if (layer.kind == "image") {
+                    ApkUiKitText("贴纸图层：用 X / Y / 缩放 / 旋转 / 透明调整位置与大小", role = ApkUiTextRole.Note)
+                }
                 if (layer.kind == "text") {
                     OutlinedTextField(
                         value = layer.text,
@@ -811,6 +867,7 @@ internal fun recipeToJson(spec: DesignSpec): String = JSONObject().apply {
                 put("alpha", l.alpha.toDouble()); put("color", l.color); put("size", l.size.toDouble())
                 put("bold", l.bold); put("shadow", l.shadow); put("align", l.align)
                 put("typeface", l.typeface)
+                put("rotation", l.rotation.toDouble()); put("imagePath", l.imagePath)
             })
         }
     })
@@ -845,6 +902,8 @@ internal fun parseRecipe(text: String): DesignSpec? = runCatching {
                 shadow = v.optBoolean("shadow", false),
                 align = v.optString("align", "left"),
                 typeface = v.optString("typeface", "sans"),
+                rotation = v.optDouble("rotation", 0.0).toFloat(),
+                imagePath = v.optString("imagePath").ifBlank { null },
             )
         }
     }

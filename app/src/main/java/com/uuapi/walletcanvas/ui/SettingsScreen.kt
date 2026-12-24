@@ -2,6 +2,8 @@ package com.uuapi.walletcanvas.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
@@ -19,6 +22,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.uuapi.apkuikit.ApkUiKitText
+import com.uuapi.apkuikit.ApkUiTextRole
 import com.uuapi.apkuikit.GroupCard
 import com.uuapi.apkuikit.RowDivider
 import com.uuapi.apkuikit.SectionHeader
@@ -247,6 +252,60 @@ fun LazyListScope.SettingsScreen(
                 checked = config.rules.any { it.trigger == "low_battery" && it.enabled },
             ) { enabled ->
                 runAction { coordinator.setLowBatteryRule(enabled) }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        SectionHeader("隐私与安全")
+        GroupCard {
+            SettingsSwitchRow(
+                icon = android.R.drawable.ic_lock_lock,
+                title = "应用锁（设备凭证）",
+                summary = "每次打开需验证 PIN / 图案 / 生物识别（下次打开生效）",
+                checked = stateStore.appLockEnabled,
+            ) { stateStore.appLockEnabled = it }
+            RowDivider()
+            SettingsSwitchRow(
+                icon = android.R.drawable.ic_menu_view,
+                title = "防截屏（FLAG_SECURE）",
+                summary = "阻止截屏与最近任务缩略图，立即生效",
+                checked = stateStore.secureScreen,
+            ) { enabled ->
+                stateStore.secureScreen = enabled
+                (context as? android.app.Activity)?.let { activity ->
+                    if (enabled) {
+                        activity.window.setFlags(
+                            android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                            android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                        )
+                    } else {
+                        activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                }
+            }
+            RowDivider()
+            GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
+                ApkUiKitText("隐私素卡颜色", role = ApkUiTextRole.ActionLabel)
+                ApkUiKitText(
+                    "当前 #%06X（作用于全局隐私模式与单卡隐藏）".format(
+                        (if (config.privacyColor != 0) config.privacyColor else 0xFF262A32.toInt()) and 0xFFFFFF,
+                    ),
+                    role = ApkUiTextRole.Note,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        0xFF262A32.toInt() to "深灰",
+                        0xFF000000.toInt() to "黑",
+                        0xFF0F172A.toInt() to "深蓝",
+                        0xFF064E3B.toInt() to "深绿",
+                        0xFF4C0519.toInt() to "酒红",
+                    ).forEach { (color, label) ->
+                        OutlinedButton(
+                            onClick = { runAction { coordinator.setPrivacyColor(color) } },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(label, maxLines = 1) }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(16.dp))

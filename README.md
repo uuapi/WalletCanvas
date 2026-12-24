@@ -35,7 +35,7 @@
   - [新卡自动套肤](#新卡自动套肤)
   - [设计编辑器：照片、参数、预览、双槽位与配方](#设计编辑器照片参数预览双槽位与配方)
   - [模板库与自定义双色渐变](#模板库与自定义双色渐变)
-  - [图层样式、照片编辑与局部打码](#图层样式照片编辑与局部打码)
+  - [图层样式、贴纸、照片编辑与局部打码](#图层样式贴纸照片编辑与局部打码)
   - [深色自动换肤与定时 / 每日轮换](#深色自动换肤与定时--每日轮换)
   - [充电 / 低电量场景规则](#充电--低电量场景规则)
   - [单卡隐藏与每卡多设计轮换](#单卡隐藏与每卡多设计轮换)
@@ -50,6 +50,8 @@
   - [版本历史、标签与批量套用](#版本历史标签与批量套用)
   - [设计管理页与设计包](#设计管理页与设计包)
   - [命中趋势折线图](#命中趋势折线图)
+  - [隐私与安全：应用锁、防截屏、隐私素卡颜色](#隐私与安全应用锁防截屏隐私素卡颜色)
+  - [首次引导与一键修复](#首次引导与一键修复)
   - [快捷方式、小组件与深链配方](#快捷方式小组件与深链配方)
   - [文件级备份与 OneShot 界面](#文件级备份与-oneshot-界面)
   - [配置快照](#配置快照)
@@ -236,10 +238,10 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 | 页面 | 内容 |
 |---|---|
-| **状态** | 标题与「重新检测」；`AuroraBackground` 极光结论卡（`StatusTag` + 结论 + 最近一次 `status.message`，Wallet 更新且位点失效时顶部告警）；2×2 指标瓦片（ROOT / 挂载点 / 已套卡面 / 已识别 URL）；「检查项」`GroupCard`（Root 权限 / LSPosed 注入 / 卡面入口 / 替换命中次数与最近 URL / Wallet 版本）；「命中趋势」迷你折线图；「推荐位点」`GroupCard`（来自自动位点调用栈，可单个或全部采用）；「反馈」`GroupCard`（记录诊断报告 / 分享诊断报告 / 配置 Hook 位点 / 最近状态更新 / 重启 Wallet / 清空已识别 URL） |
-| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计（先选模板与槽位）、一键隐私素卡；已识别卡片区含**搜索框**（URL / 摘要 / 上下文 / 标签）与**筛选**（全部 / 已换肤 / 原图）；卡片列表（类型标签、`sha256` 前 12 位、`context`、`#标签`、已隐藏 / 轮换标记、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 回退 / 还原」）；`StyleBottomSheet` 含推荐模板、单卡隐藏开关、槽位选择、13 套模板网格、自定义设计入口、标签与多设计轮换 |
+| **状态** | 标题与「重新检测」；`AuroraBackground` 极光结论卡（`StatusTag` + 结论 + 最近一次 `status.message`，Wallet 更新且位点失效时顶部告警）；2×2 指标瓦片（ROOT / 挂载点 / 已套卡面 / 已识别 URL）；「检查项」`GroupCard`（Root 权限 / LSPosed 注入 / 卡面入口 / 替换命中次数与最近 URL / Wallet 版本）；「命中趋势」迷你折线图；「推荐位点」`GroupCard`；「反馈」`GroupCard`（记录 / 分享 / 复制诊断报告、配置 Hook 位点、最近状态更新、重启 Wallet、清空已识别 URL、一键修复） |
+| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计（先选模板与槽位）、一键隐私素卡；已识别卡片区含**搜索框**（URL / 摘要 / 上下文 / 标签）、**状态筛选**（全部 / 已换肤 / 原图）与**标签筛选行**；卡片列表（类型标签、`sha256` 前 12 位、`context`、`#标签`、已隐藏 / 轮换标记、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 回退 / 还原」）；`StyleBottomSheet` 含推荐模板、单卡隐藏开关、槽位选择、16 套模板网格、自定义设计入口、标签与多设计轮换 |
 | **时间线** | 「清空本地时间线」；最近事件列表（标题、`TimelineKind` 标签、详情、时间），记录换肤、还原、备份与状态变更，最多保留 200 条 |
-| **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、Hook 位点（卡面入口位点 M0 探针、自动探测图片加载入口实验开关）、自动化（隐私素卡 / 新卡自动套肤 / 自愈巡检 / 自动本地备份）、场景规则（深色自动换肤 / 每天定时 / 周末定时 / 每日轮换 / 充电中换肤 / 低电量换肤）、数据（设计管理 / 导出备份文件 / 导入备份文件 / 配置快照到时间线 / 单次写入缓存 OneShot / 立即自愈巡检 / 还原全部原图并卸载） |
+| **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、Hook 位点（卡面入口位点 M0 探针、自动探测图片加载入口实验开关）、自动化（隐私素卡 / 新卡自动套肤 / 自愈巡检 / 自动本地备份）、场景规则（深色自动换肤 / 每天定时 / 周末定时 / 每日轮换 / 充电中换肤 / 低电量换肤）、隐私与安全（应用锁 / 防截屏 / 隐私素卡颜色）、数据（设计管理 / 导出备份文件 / 导入备份文件 / 配置快照到时间线 / 单次写入缓存 OneShot / 立即自愈巡检 / 还原全部原图并卸载） |
 
 > 所有 `su` 读写（读取状态、合成与写入卡面、重启 Wallet）都在 `Dispatchers.IO` 执行，页面先渲染标题与「正在读取…」占位，完成后再显示数据；连续点击会由 busy 标记拦截，避免重复触发。
 
@@ -287,20 +289,21 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 ### 模板库与自定义双色渐变
 
-`DesignCatalog` 提供 13 套程序化底图，编辑器与卡片页按 4 列 / 3 列网格选择：
+`DesignCatalog` 提供 16 套程序化底图，编辑器与卡片页按网格选择：
 
 | 类别 | 模板 |
 |---|---|
 | 经典渐变 | `violet` 紫罗兰、`midnight` 午夜、`aurora` 极光、`ocean` 海洋、`holo` 霓虹、`pearl` 珍珠 |
-| 程序化图案 | `stripe` 条纹、`dots` 圆点、`grid` 网格、`wave` 波浪、`diagonal` 斜切、`mesh` 弥散 |
+| 程序化图案 | `stripe` 条纹、`dots` 圆点、`grid` 网格、`wave` 波浪、`diagonal` 斜切、`mesh` 弥散、`carbon` 碳纤、`noise` 颗粒、`prism` 棱镜 |
 | 自定义 | `gradient` 双色渐变：编辑器用两个 `StyleColorPicker` 选起止色，角度滑杆 0–360°，写入 `DesignSpec.gradientStart` / `gradientEnd` / `gradientAngle`，合成时由 `DesignCatalog.renderGradient()` 绘制 |
 
-### 图层样式、照片编辑与局部打码
+### 图层样式、贴纸、照片编辑与局部打码
 
 - **文字样式**：`LayerSpec` 支持 `bold`、`shadow`、`align`（左 / 中 / 右）与 `typeface`（`sans` / `serif` / `monospace` / `cursive`）；合成器按 `align` 用 `measureText` 计算起点，`shadow` 启用 `setShadowLayer`；
+- **图片贴纸图层**：`LayerSpec.kind = "image"` + `imagePath`；编辑器「加贴纸」经 SAF 选图复制到 `files/stickers/`，合成器按 `x / y / scale / rotation / alpha` 绘制；所有图层（文字 / 色块 / 圆点 / 贴纸）统一支持 `rotation`（0–360°）绕锚点旋转；
 - **照片编辑**：`DesignSpec.photoRotation`（0/90/180/270）与 `photoFlip`；`ArtworkComposer.preparePhoto()` 先翻转 / 旋转，再按卡面比例居中裁剪，最后 Lanczos3 缩放，避免照片拉伸变形；
 - **光泽与描边**：`DesignSpec.shine` 叠加斜向高光带；`borderColor` / `borderWidth` 沿圆角边缘绘制描边，编辑器提供 5 色预设与宽度滑杆；
-- **撤销 / 重做**：编辑器维护 20 步快照栈，模板切换、图层 / 打码增删、照片旋转翻转、粘贴配方等离散操作前自动入栈，亮度 / 阴影 / 渐变角度 / 描边宽度在滑动结束时入栈；
+- **撤销 / 重做**：编辑器维护 20 步快照栈，模板切换、图层 / 打码增删、照片旋转翻转、粘贴配方等离散操作前自动入栈，亮度 / 阴影 / 渐变角度 / 描边宽度 / 徽标比例在滑动结束时入栈；
 - **局部打码**：`DesignSpec.mosaicRects` 是一组相对坐标矩形（`x / y / w / h` 0–1）；合成器在底图与主色叠加之后、图层之前对每个区域做块状马赛克（`pixelateRegion`，块大小为区域短边 1/6，最小 8px）；
 - **原图对比**：下载原卡图后可开启「预览原图」，在合成结果与原始卡面之间切换查看；
 - **主色一键渐变**：导入照片提取主色后，可一键以「主色 → 提亮 40% 的辅色」生成自定义双色渐变模板。
@@ -352,7 +355,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 设计编辑器的「保留原卡徽标与圆角」开启后，App 通过 `INTERNET` 权限下载当前卡片的原始卡面到 `files/originals/<cardKey>.img`（`HttpURLConnection`，8s 连接 / 12s 读取超时）：
 
 - 原图作为 `original` 传入 `ArtworkComposer`，以 `DST_IN` 保留圆角与透明区；
-- 原图顶部 24% 区域裁剪为 `badgeOverlay`，按卡面宽度等比缩放叠回，保留发卡行徽标；
+- 原图顶部区域裁剪为 `badgeOverlay`（高度比例由 `DesignSpec.badgeTopFraction` 控制，默认 24%，编辑器可在 8%–50% 之间滑动），按卡面宽度等比缩放叠回，保留发卡行徽标；
 - 下载失败会回退关闭开关并提示（部分卡面 URL 可能依赖 Wallet 登录态或已过期）；
 - `DesignSpec.originalPath` 与 `preserveOriginalBadge` 一并写入 `config.json`，重新合成时同样生效。
 
@@ -417,6 +420,18 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 状态页每次加载（`loadStatusSnapshot`）把当前 `resolveCount` / `hitCount` 交给 `StateStore.addHitSample()`，尾部相同的样本会被跳过；最多保留 30 条采样（`HitSample(ts, resolve, hit)`）。样本数 ≥ 2 时状态页显示「命中趋势」卡片，用 Compose `Canvas` 绘制命中率（`hit / resolve`）折线并标注累计解析、命中与命中率。
 
+### 隐私与安全：应用锁、防截屏、隐私素卡颜色
+
+- **应用锁**：`StateStore.appLockEnabled` 开启后，`MainActivity` 在 `onCreate` / `onNewIntent` 通过 `KeyguardManager.createConfirmDeviceCredentialIntent()` 要求 PIN / 图案 / 生物识别验证，验证通过才渲染界面；设备未设置安全锁时自动跳过；
+- **防截屏**：`StateStore.secureScreen` 开启后在当前 Activity 窗口设置 `FLAG_SECURE`，阻止截屏与最近任务缩略图，切换立即生效并在下次启动时重新应用；
+- **隐私素卡颜色**：`BridgeConfig.privacyColor`（ARGB，0 表示默认 `#262A32`）作用于全局隐私模式与单卡隐藏；设置页提供 5 个预设色，`coordinator.setPrivacyColor()` 写入配置并重新生成 `artworks/__privacy.png`。
+
+### 首次引导与一键修复
+
+- **首次引导**：`StateStore.onboardingDone` 为 false 时，首次打开显示三步引导底部面板（启用模块与作用域 → 配置位点或开启自动探测 → 浏览卡片后套用设计），点「开始使用」后不再出现；
+- **一键修复**：状态页「反馈」新增「一键修复（巡检 + 清空 URL + 重启 Wallet）」，依次执行 `selfHeal()`、清空 `seen.json`、强制停止 Wallet，并在 Toast 中回报巡检结果；同时新增「复制诊断报告」到剪贴板；
+- **卡片标签筛选**：卡片页在搜索框与「全部 / 已换肤 / 原图」筛选下方增加标签筛选行（由已映射卡片的 `tag` 去重生成），可与搜索、状态筛选叠加。
+
 ### 快捷方式、小组件与深链配方
 
 - **App 快捷方式**：`res/xml/shortcuts.xml` 提供三个长按图标快捷入口——「隐私素卡」（`ACTION_TOGGLE_PRIVACY`，直接切换并提示）、「卡片」（`ACTION_OPEN_CARDS`，直达卡片页）、「Hook 位点」（`ACTION_OPEN_HOOK`，直达设置并自动打开位点编辑器）；
@@ -453,8 +468,9 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 - **自动位点会捕获非卡面图片**：实验开关开启后 `seen.json` 与「卡片」页会出现无关条目，尚未做 URL 过滤；推荐位点依赖自动位点命中已映射 URL 后才会产生；
 - **上下文判定仍以启发式为主**：位点可显式指定 `context` 字段，未指定时按声明类名关键字推断，不保证覆盖所有版本；
 - **原卡下载受 URL 可用性限制**：部分卡面 URL 依赖 Wallet 登录态或会过期，下载失败时自动回退为不保留原卡；圆角遮罩仅当原图本身带透明圆角时生效；
-- **图层类型有限**：支持文字、圆角色块、圆点三种 `LayerSpec`，不支持图片贴纸与图层旋转（照片底图支持旋转 / 翻转）；
+- **贴纸无内置素材库**：图片贴纸需自行通过 SAF 导入，保存在 App 私有目录 `files/stickers/`，不随设计包迁移；
 - **充电 / 低电量依赖 sysfs**：部分设备电池状态路径不同或不可读时规则不会触发；
+- **应用锁依赖设备凭证**：设备未设置 PIN / 图案 / 生物识别时应用锁自动跳过；防截屏只作用于本模块界面；
 - **打码为块状马赛克**：固定块大小（区域短边 1/6，最小 8px），不支持高斯模糊或自定义图案；
 - **设计包不含素材**：设计包与配方均只含参数，不含照片、原卡图；`originalPath` / `sourcePath` 指向本机私有目录，换机后需重新导入；
 - **备份导入为整体替换**：不做逐项合并；
@@ -468,13 +484,13 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 | 项 | 现状 |
 |---|---|
 | 单元测试 | 1 个 JVM 测试类 `ArtworkKeysTest`（9 个用例）：SHA-256 标准向量、不同卡面 URL 的摘要区分、`canonicalize` 丢弃 token 并保留尺寸参数、片段/无参数 URL、签名轮换后规范化键一致、自动位点签名去重、`artworkHash` 无 accent 稳定 / 有 accent 按卡区分 / 随 `updatedAt` 变化 |
-| 静态检查 | CI 运行 `lintDebug`，当前 **0 error / 24 warning**（警告为 KTX 建议、按设计硬编码的 `/data/` 路径与清单 `allowBackup` 提示） |
+| 静态检查 | CI 运行 `lintDebug`，当前 **0 error / 28 warning**（警告为 KTX 建议、按设计硬编码的 `/data/` 路径与清单 `allowBackup` 提示） |
 | 体积 | R8 + `shrinkResources` 后 Release APK 约 **4.8 MB**（keep 规则只保留 `XposedMain`、`libxposed.**`、`hook.**`） |
 | 产物断言 | CI 在签名前校验 APK 含 `META-INF/xposed/{java_init.list,module.prop,scope.list}` 且 dex 中存在 `com/uuapi/walletcanvas/XposedMain`，防止 R8 裁剪导致「装上但没有任何 Hook」 |
 | 版本号 | 根目录 [`VERSION`](VERSION) 为人工基准：CI 取最新 tag 的版本，`VERSION` 更新则直接使用，否则自动 patch +1；`versionCode` 取最新 tag 的 code + 1；通过 `-PwalletcanvasVersionCode` / `-PwalletcanvasVersionName` 传入 Gradle，本地构建回退 `1` / `dev-local`；release tag 为 `<versionCode>-<versionName>` |
 | 签名 | CI 用 [`uuapi/apkautosign@v1`](https://github.com/uuapi/apkautosign)，密钥只存在于 runner 临时目录；`SIGNING_CERT_SHA256` 指纹不符直接失败 |
 | 发布说明 | `generate_release_notes: true`，按 commit 自动生成；同时上传 `mapping.txt` 与 `SIGNING_INFO.txt` |
-| 代码规模 | 主源码 27 个 Kotlin/Java 文件、约 5800 行，按 `core` / `hook` / `oneshot` / `ui` 分层 |
+| 代码规模 | 主源码 27 个 Kotlin/Java 文件、约 6200 行，按 `core` / `hook` / `oneshot` / `ui` 分层 |
 
 ---
 
@@ -629,6 +645,11 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 | 充电 / 低电量规则 | — | — | **✓（sysfs 电池状态，无需权限）** |
 | 照片编辑 / 撤销重做 / 字体 / 光泽描边 | — | 照片编辑器 | **✓（旋转翻转裁剪、20 步撤销、4 字体、光泽与描边）** |
 | 设计管理 / 设计包 / 命中趋势 | — | — | **✓（引用统计、重命名删除、设计包导入导出、Canvas 折线图）** |
+| 图片贴纸 / 图层旋转 | — | — | **✓（SAF 导入贴纸，全部图层支持 0–360° 旋转）** |
+| 模板数量 | — | 6 套 | **16 套（新增碳纤 / 颗粒 / 棱镜）** |
+| 应用锁 / 防截屏 | — | — | **✓（设备凭证验证、FLAG_SECURE）** |
+| 隐私素卡自定义颜色 | — | — | **✓（5 个预设色，重新生成隐私卡面）** |
+| 首次引导 / 一键修复 | — | — | **✓（三步引导、巡检 + 清空 URL + 重启）** |
 | 备份 | — | ZIP | 时间线快照（文件导出在 M1） |
 | 界面 | 临时 root 单次版 App | 应用内界面 | **ApkUiKit 0.12.1 四页签（默认 COUI）** |
 | 框架 API | — | LSPosed | **libxposed API 102** |
@@ -644,7 +665,8 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 - [x] **0.1.3**：智能位点推荐（自动位点调用栈反推）、原卡保留换肤（下载原图 + 圆角遮罩 + 徽标保留）、多图层（文字 / 色块 / 圆点）、照片主色叠加、定时与每日轮换规则、卡片搜索筛选、诊断报告分享、文件级备份导入导出、OneShot 界面入口
 - [x] **0.1.4**：模板库扩到 13 套并支持自定义双色渐变、文字样式（粗体 / 阴影 / 对齐）、原图对比预览、局部打码、周末定时与多窗口规则、版本历史回退、卡片标签、批量套用选模板、自动本地备份、App 快捷方式、桌面小组件、深链分享配方、状态页重启 Wallet / 清空已识别 URL
 - [x] **0.1.5**：单卡隐藏、每卡多设计轮换、充电中 / 低电量规则、卡类型识别与推荐模板、照片旋转翻转与居中裁剪、编辑器 20 步撤销重做、文字字体、光泽与描边、主色一键渐变、设计管理页与设计包导入导出、模板收藏与最近使用、命中趋势折线图
-- [ ] **M1**：基于 DexKit 的离线位点候选扫描（不依赖自动位点先命中）；图片贴纸与图层旋转；原卡徽标区域可选裁剪
+- [x] **0.1.6**：图片贴纸图层与全部图层旋转、徽标保留比例滑块、碳纤 / 颗粒 / 棱镜三套新模板（共 16 套）、应用锁与防截屏、隐私素卡自定义颜色、首次引导、状态页一键修复与复制诊断报告、卡片标签筛选
+- [ ] **M1**：基于 DexKit 的离线位点候选扫描（不依赖自动位点先命中）；原卡徽标区域手动框选；贴纸内置素材库
 - [ ] **M2**：中英双语界面（文案抽取到 `strings.xml` + `values-en`）
 - [ ] **M3**：差异化能力（F1–F9 / U1–U6）：品牌基因保留换肤增强、场景化自动换肤扩展、相似卡防混淆增强
 

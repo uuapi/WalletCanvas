@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.6
+
+- 新增图片贴纸图层：`LayerSpec.kind = "image"` + `imagePath`，编辑器「加贴纸」经 SAF 选图复制到 `files/stickers/`。
+- 全部图层支持 `rotation`（0–360° 绕锚点旋转），`drawLayer` 改为 translate / rotate 绘制。
+- 新增 `DesignSpec.badgeTopFraction`：原卡徽标保留高度比例可在 8%–50% 调节。
+- 模板库新增 `carbon` 碳纤、`noise` 颗粒、`prism` 棱镜（共 16 套）。
+- 新增应用锁（`KeyguardManager` 设备凭证验证）与防截屏（`FLAG_SECURE`）开关。
+- 新增隐私素卡自定义颜色：`BridgeConfig.privacyColor` + 设置页 5 个预设色，重新生成 `__privacy.png`。
+- 新增首次引导底部面板（三步上手，仅首次显示）与状态页「一键修复」「复制诊断报告」。
+- 卡片页新增标签筛选行，与搜索、状态筛选叠加。
+
 ## 0.1.5
 
 - 新增单卡隐藏：`CardDesign.hidden` 为真时仅该卡返回隐私素卡，卡片面板提供开关。

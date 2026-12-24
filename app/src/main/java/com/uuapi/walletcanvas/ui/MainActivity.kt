@@ -1,18 +1,25 @@
 package com.uuapi.walletcanvas.ui
 
+import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -21,15 +28,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import com.uuapi.apkuikit.ApkUiKitText
+import com.uuapi.apkuikit.ApkUiTextRole
 import com.uuapi.apkuikit.FloatingCapsuleBar
 import com.uuapi.apkuikit.FloatingNavItem
 import com.uuapi.apkuikit.PageColumn
+import com.uuapi.apkuikit.StyleBottomSheet
+import com.uuapi.apkuikit.StyleButton
 import com.uuapi.apkuikit.ToastHost
 import com.uuapi.apkuikit.isRealTimeBlurAvailable
 import com.uuapi.apkuikit.liquefiableBackdrop
@@ -75,8 +86,59 @@ private fun parseStart(intent: Intent?): StartAction {
 }
 
 class MainActivity : ComponentActivity() {
+    private var unlocked = false
+
+    private val lockLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            unlocked = true
+            startApp()
+        } else {
+            finish()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val stateStore = StateStore(this)
+        applySecureFlag(stateStore)
+        if (stateStore.appLockEnabled && !unlocked && launchDeviceCredential()) return
+        startApp()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val stateStore = StateStore(this)
+        if (stateStore.appLockEnabled && !unlocked) {
+            if (!launchDeviceCredential()) finish()
+            return
+        }
+        val start = parseStart(intent)
+        if (start.togglePrivacy) {
+            // Toggling from a shortcut must not recreate the activity (that would toggle twice).
+            togglePrivacy(
+                ArtworkCoordinator(BridgeStore(BridgeStore.RootFs()), stateStore),
+                BridgeStore(BridgeStore.RootFs()),
+            )
+            return
+        }
+        recreate()
+    }
+
+    private fun applySecureFlag(stateStore: StateStore) {
+        if (stateStore.secureScreen) {
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    private fun launchDeviceCredential(): Boolean {
+        val keyguard = getSystemService(KeyguardManager::class.java) ?: return false
+        val intent = keyguard.createConfirmDeviceCredentialIntent("WalletCanvas 已锁定", "验证设备凭证以打开") ?: return false
+        lockLauncher.launch(intent)
+        return true
+    }
+
+    private fun startApp() {
         val stateStore = StateStore(this)
         val prefs = AppearancePrefs(this)
         val bridge = BridgeStore(BridgeStore.RootFs())
@@ -100,19 +162,6 @@ class MainActivity : ComponentActivity() {
                 recipeJson = start.recipeJson,
             )
         }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        val start = parseStart(intent)
-        if (start.togglePrivacy) {
-            // Toggling from a shortcut must not recreate the activity (that would toggle twice).
-            val stateStore = StateStore(this)
-            togglePrivacy(ArtworkCoordinator(BridgeStore(BridgeStore.RootFs()), stateStore), BridgeStore(BridgeStore.RootFs()))
-            return
-        }
-        recreate()
     }
 
     private fun togglePrivacy(coordinator: ArtworkCoordinator, bridge: BridgeStore) {
@@ -142,6 +191,7 @@ private fun WalletCanvasRoot(
 ) {
     var tab by rememberSaveable { mutableIntStateOf(initialTab) }
     var showAppearance by rememberSaveable { mutableStateOf(false) }
+    var showGuide by remember { mutableStateOf(!stateStore.onboardingDone) }
     var revision by remember { mutableIntStateOf(0) }
     val toast = rememberToastHostState()
     val visibility = rememberBottomBarVisibility()
@@ -227,6 +277,35 @@ private fun WalletCanvasRoot(
                 appearancePrefs = appearancePrefs,
                 onDismiss = { showAppearance = false },
             )
+        }
+        if (showGuide) {
+            StyleBottomSheet(
+                title = "欢迎使用 WalletCanvas",
+                onDismissRequest = {
+                    stateStore.onboardingDone = true
+                    showGuide = false
+                },
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    ApkUiKitText("三步完成第一张卡面替换：", role = ApkUiTextRole.ActionLabel)
+                    Spacer(Modifier.height(8.dp))
+                    ApkUiKitText("1. 在 LSPosed 中启用模块，作用域勾选 Google Wallet，并重启 Wallet。", role = ApkUiTextRole.Note)
+                    Spacer(Modifier.height(6.dp))
+                    ApkUiKitText("2. 进入「状态 → 配置 Hook 位点」，填写当前 Wallet 版本的卡面 URL 入口；或在「设置 → Hook 位点」开启自动探测图片加载入口（实验）。", role = ApkUiTextRole.Note)
+                    Spacer(Modifier.height(6.dp))
+                    ApkUiKitText("3. 打开一次 Google Wallet 浏览卡片，回到「卡片」页选择设计套用。", role = ApkUiTextRole.Note)
+                    Spacer(Modifier.height(14.dp))
+                    StyleButton(
+                        text = "开始使用",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            stateStore.onboardingDone = true
+                            showGuide = false
+                        },
+                    )
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
         }
     }
 }

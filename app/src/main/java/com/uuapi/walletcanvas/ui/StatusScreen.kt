@@ -290,6 +290,39 @@ fun LazyListScope.StatusScreen(
             )
             RowDivider()
             SettingsActionRow(
+                icon = android.R.drawable.ic_menu_edit,
+                title = "复制诊断报告",
+                summary = "复制脱敏报告文本到剪贴板",
+                onClick = {
+                    val report = buildReport(status, config, rootOk, seenCount, snap.walletVersionName)
+                    runCatching {
+                        val manager = context.getSystemService(android.content.ClipboardManager::class.java)
+                        manager?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("WalletCanvas diagnostics", report),
+                        )
+                    }
+                    toast.success("诊断报告已复制")
+                },
+            )
+            RowDivider()
+            SettingsActionRow(
+                icon = android.R.drawable.ic_menu_manage,
+                title = "一键修复（巡检 + 清空 URL + 重启 Wallet）",
+                summary = "重新生成缺失卡面图片、清空已识别 URL 并重启 Wallet",
+                onClick = {
+                    runAction {
+                        val heal = coordinator.selfHeal()
+                        val cleared = bridge.clearSeen()
+                        RootShell.forceStopWallet()
+                        ApplyResult(
+                            true,
+                            "巡检：${heal.message}；清空 URL：${if (cleared) "成功" else "失败"}；已重启 Wallet",
+                        )
+                    }
+                },
+            )
+            RowDivider()
+            SettingsActionRow(
                 icon = android.R.drawable.ic_menu_search,
                 title = "配置 Hook 位点",
                 summary = "M0 探针：为当前 Wallet 版本填写卡面 URL 入口",
