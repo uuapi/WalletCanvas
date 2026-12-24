@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0
+## 0.1.10
 
 - 新增在线卡面素材库：Cardentify（`GET https://cards.no2.ac/api/cards` 全量索引，本地缓存 24h，可按名称 / 发卡行 / 品牌 / 卡种 / 国家 / BIN 过滤）与 CardArt（`GET https://cardart.cc/api/search?q=` 搜索，`w1536.webp` 起逐级回退到原图 PNG）。
 - 素材库面板：来源切换、搜索、分页加载、缩略图（内存 LRU + 360px 降采样）、单张按需下载到 `files/library/`，面板固定展示个人学习交流 / 禁止商用提示。
