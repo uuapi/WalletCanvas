@@ -66,6 +66,7 @@ fun LazyListScope.SettingsScreen(
         var showRestoreAll by remember { mutableStateOf(false) }
         var showHookEditor by remember { mutableStateOf(showHookEditorInitially) }
         var showOneShot by remember { mutableStateOf(false) }
+        var showDesignManager by remember { mutableStateOf(false) }
 
         fun runAction(block: () -> ApplyResult) {
             if (busy) return
@@ -229,10 +230,35 @@ fun LazyListScope.SettingsScreen(
             ) { enabled ->
                 runAction { coordinator.setDailyRotateRule(enabled) }
             }
+            RowDivider()
+            SettingsSwitchRow(
+                icon = android.R.drawable.ic_menu_compass,
+                title = "充电中换肤（Aurora）",
+                summary = "读取电池状态文件，充电或已充满时使用 Aurora 设计",
+                checked = config.rules.any { it.trigger == "charging" && it.enabled },
+            ) { enabled ->
+                runAction { coordinator.setChargingRule(enabled) }
+            }
+            RowDivider()
+            SettingsSwitchRow(
+                icon = android.R.drawable.ic_menu_info_details,
+                title = "低电量换肤（<20% → Midnight）",
+                summary = "电量低于 20% 时使用 Midnight 设计",
+                checked = config.rules.any { it.trigger == "low_battery" && it.enabled },
+            ) { enabled ->
+                runAction { coordinator.setLowBatteryRule(enabled) }
+            }
         }
         Spacer(Modifier.height(16.dp))
         SectionHeader("数据")
         GroupCard {
+            SettingsActionRow(
+                icon = android.R.drawable.ic_menu_agenda,
+                title = "设计管理（${config.designs.size} 个设计）",
+                summary = "查看引用数、重命名、删除，导出 / 导入设计包",
+                onClick = { showDesignManager = true },
+            )
+            RowDivider()
             SettingsActionRow(
                 icon = android.R.drawable.ic_menu_save,
                 title = "导出备份文件",
@@ -289,6 +315,16 @@ fun LazyListScope.SettingsScreen(
 
         if (showOneShot) {
             OneShotScreen(bridge, toast, onDismiss = { showOneShot = false })
+        }
+
+        if (showDesignManager) {
+            DesignManagerScreen(
+                bridge = bridge,
+                coordinator = coordinator,
+                toast = toast,
+                onDismiss = { showDesignManager = false },
+                onRefresh = onRefresh,
+            )
         }
 
         if (showRestoreAll) {

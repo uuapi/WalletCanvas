@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -14,6 +15,7 @@ import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.model.LayerSpec
 import com.uuapi.walletcanvas.core.model.MosaicRect
@@ -154,6 +156,18 @@ object ArtworkComposer {
             canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), tintPaint)
         }
 
+        if (spec.shine) {
+            val shinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, w * 0.7f, h * 0.7f,
+                    intArrayOf(0x33FFFFFF, 0x00FFFFFF, 0x22FFFFFF, 0x00FFFFFF),
+                    floatArrayOf(0f, 0.45f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), shinePaint)
+        }
+
         // Redaction mosaics are applied to the base image before text / badges / layers.
         if (spec.mosaicRects.isNotEmpty()) {
             spec.mosaicRects.forEach { rect -> pixelateRegion(out, rect, w, h) }
@@ -172,6 +186,16 @@ object ArtworkComposer {
         if (accentSeed != null) {
             drawAccentMark(canvas, w, h, accentSeed)
         }
+        if (spec.borderColor != 0 && spec.borderWidth > 0f) {
+            val stroke = h * spec.borderWidth.coerceIn(0.002f, 0.05f)
+            val inset = stroke / 2f
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = spec.borderColor
+                style = Paint.Style.STROKE
+                strokeWidth = stroke
+            }
+            canvas.drawRoundRect(RectF(inset, inset, w - inset, h - inset), h * 0.06f, h * 0.06f, borderPaint)
+        }
         if (original != null) {
             val mask = Bitmap.createScaledBitmap(original, w, h, true)
             canvas.drawBitmap(mask, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -187,15 +211,49 @@ object ArtworkComposer {
         if (file?.isFile == true) {
             val decoded = runCatching { android.graphics.BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
             if (decoded != null) {
-                val resized = Lanczos3Resampler.resize(decoded, w, h)
-                if (resized !== decoded) decoded.recycle()
-                return resized
+                return preparePhoto(decoded, spec, w, h)
             }
         }
         if (spec.templateId == "gradient" && (spec.gradientStart != 0 || spec.gradientEnd != 0)) {
             return DesignCatalog.renderGradient(w, h, spec.gradientStart, spec.gradientEnd, spec.gradientAngle)
         }
         return DesignCatalog.render(DesignCatalog.resolve(spec.templateId), w, h)
+    }
+
+    /** Applies flip / rotation, centre-crops to the card aspect ratio, then Lanczos3-resizes. */
+    private fun preparePhoto(src: Bitmap, spec: DesignSpec, w: Int, h: Int): Bitmap {
+        var current = src
+        if (spec.photoFlip || spec.photoRotation != 0) {
+            val matrix = Matrix()
+            if (spec.photoFlip) matrix.postScale(-1f, 1f)
+            if (spec.photoRotation != 0) matrix.postRotate(spec.photoRotation.toFloat())
+            val transformed = runCatching {
+                Bitmap.createBitmap(current, 0, 0, current.width, current.height, matrix, true)
+            }.getOrNull()
+            if (transformed != null && transformed !== current) {
+                current.recycle()
+                current = transformed
+            }
+        }
+        val srcRatio = current.width.toFloat() / current.height
+        val dstRatio = w.toFloat() / h
+        var cropped = current
+        if (kotlin.math.abs(srcRatio - dstRatio) > 0.01f) {
+            val region = if (srcRatio > dstRatio) {
+                val cw = (current.height * dstRatio).toInt().coerceAtLeast(1)
+                Bitmap.createBitmap(current, (current.width - cw) / 2, 0, cw, current.height)
+            } else {
+                val ch = (current.width / dstRatio).toInt().coerceAtLeast(1)
+                Bitmap.createBitmap(current, 0, (current.height - ch) / 2, current.width, ch)
+            }
+            if (region !== current) {
+                current.recycle()
+                cropped = region
+            }
+        }
+        val resized = Lanczos3Resampler.resize(cropped, w, h)
+        if (resized !== cropped) cropped.recycle()
+        return resized
     }
 
     private fun drawLayer(canvas: Canvas, layer: LayerSpec, w: Int, h: Int) {
@@ -208,6 +266,12 @@ object ArtworkComposer {
                 if (layer.text.isBlank()) return
                 paint.textSize = h * layer.size.coerceIn(0.02f, 0.3f)
                 paint.isFakeBoldText = layer.bold
+                paint.typeface = when (layer.typeface) {
+                    "serif" -> Typeface.SERIF
+                    "monospace" -> Typeface.MONOSPACE
+                    "cursive" -> Typeface.create("cursive", Typeface.NORMAL)
+                    else -> Typeface.DEFAULT
+                }
                 if (layer.shadow) {
                     paint.setShadowLayer(h * 0.008f, 0f, h * 0.004f, 0x99000000.toInt())
                 }

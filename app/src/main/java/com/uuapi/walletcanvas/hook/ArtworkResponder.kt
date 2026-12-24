@@ -4,10 +4,12 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import com.uuapi.walletcanvas.core.discovery.ArtworkKeys
 import com.uuapi.walletcanvas.core.model.BridgeConfig
+import com.uuapi.walletcanvas.core.model.CardDesign
 import com.uuapi.walletcanvas.core.model.SeenEntry
 import com.uuapi.walletcanvas.core.model.SkinRule
 import com.uuapi.walletcanvas.core.root.RootShell
 import com.uuapi.walletcanvas.core.state.BridgeStore
+import java.io.File
 import java.time.LocalDate
 import java.util.Calendar
 import java.util.concurrent.atomic.AtomicInteger
@@ -54,10 +56,12 @@ class ArtworkResponder(private val bridge: BridgeStore) {
         val designId = when {
             card != null -> {
                 if (!card.enabled) return counted(null, artUrl)
-                when (context) {
-                    "tap", "quickdraw" -> card.tapDesignId ?: card.listDesignId
-                    else -> card.listDesignId
+                // Per-card privacy: only this card is served the privacy artwork.
+                if (card.hidden) {
+                    val special = "${RootShell.BRIDGE_DIR}/artworks/__privacy.png"
+                    return counted("file://$special".takeIf { bridge.existsAbsolute(special) }, artUrl)
                 }
+                rotateDesign(card, config) ?: slotDesign(card, context)
             }
             // Auto-skin fallback applies only to user-configured hook sites: the experimental
             // Glide/Coil auto hook sees every image in Wallet, not just card art.
@@ -70,6 +74,30 @@ class ArtworkResponder(private val bridge: BridgeStore) {
         val hash = ArtworkKeys.artworkHash(designId, spec.updatedAt, key, spec.accentFromCard)
         return counted(bridge.artworkFileUri(hash), artUrl)
     }
+
+    private fun slotDesign(card: CardDesign, context: String): String? = when (context) {
+        "tap", "quickdraw" -> card.tapDesignId ?: card.listDesignId
+        else -> card.listDesignId
+    }
+
+    /** Per-card rotation: picks one of the card's rotateDesignIds by epoch day. */
+    private fun rotateDesign(card: CardDesign, config: BridgeConfig): String? {
+        if (card.rotateDesignIds.isEmpty()) return null
+        val index = (LocalDate.now().toEpochDay() % card.rotateDesignIds.size).toInt()
+        val picked = card.rotateDesignIds[index]
+        return picked.takeIf { config.designs.containsKey(it) }
+    }
+
+    /** Reads sysfs battery status (world-readable, no permission needed inside Wallet process). */
+    private fun isCharging(): Boolean = runCatching {
+        val status = File("/sys/class/power_supply/battery/status").readText().trim()
+        status.equals("Charging", ignoreCase = true) || status.equals("Full", ignoreCase = true)
+    }.getOrDefault(false)
+
+    /** Battery percentage 0..100, or -1 when unreadable. */
+    private fun batteryLevel(): Int = runCatching {
+        File("/sys/class/power_supply/battery/capacity").readText().trim().toIntOrNull() ?: -1
+    }.getOrDefault(-1)
 
     private fun isNightMode(): Boolean {
         val mode = runCatching {
@@ -89,6 +117,8 @@ class ArtworkResponder(private val bridge: BridgeStore) {
                     val index = (LocalDate.now().toEpochDay() % rule.themes.size).toInt()
                     rule.themes[index]
                 } else null
+                "charging" -> if (isCharging()) rule.theme else null
+                "low_battery" -> if (batteryLevel() in 0..LOW_BATTERY_THRESHOLD) rule.theme else null
                 else -> null
             } ?: continue
             val spec = config.designs[designId] ?: continue
@@ -195,5 +225,6 @@ class ArtworkResponder(private val bridge: BridgeStore) {
         const val SEEN_COMPACT_INTERVAL = 64
         const val STATUS_FLUSH_INTERVAL = 16
         const val STATUS_FLUSH_MIN_MS = 3000L
+        const val LOW_BATTERY_THRESHOLD = 20
     }
 }

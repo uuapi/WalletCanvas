@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.5
+
+- 新增单卡隐藏：`CardDesign.hidden` 为真时仅该卡返回隐私素卡，卡片面板提供开关。
+- 新增每卡多设计轮换：`CardDesign.rotateDesignIds` 按 epoch day 在选定模板间轮换，卡片面板多选 6 套经典模板并保存。
+- 场景规则新增 `charging`（充电 / 充满 → Aurora）与 `low_battery`（电量 <20% → Midnight），Hook 侧读取 sysfs 电池状态。
+- 卡类型识别：`ArtworkKeys.kindOf()` 在卡片列表显示 `[公交]/[票券]/[支付]` 标签，卡片面板提供推荐模板一键套用。
+- 照片编辑：`DesignSpec.photoRotation` / `photoFlip`，合成器先旋转翻转再居中裁剪到卡面比例；修复不同宽高比照片被拉伸的问题。
+- 编辑器新增 20 步撤销 / 重做（离散操作前入栈，滑杆在结束时入栈）。
+- 文字图层新增 `typeface`（sans / serif / monospace / cursive）；新增卡面光泽 `shine` 与描边 `borderColor` / `borderWidth`。
+- 导入照片后可一键用主色生成双色渐变模板。
+- 新增设计管理页 `DesignManagerScreen`：引用计数、重命名、删除；设计包 JSON 导出 / 导入（id 冲突自动加后缀）。
+- 模板收藏与最近使用（`StateStore.favoriteTemplates` / `recentTemplates`），编辑器模板网格优先展示。
+- 状态页新增「命中趋势」Canvas 折线图（`StateStore.hitSamples`，最多 30 条采样）。
+
 ## 0.1.4
 
 - 模板库从 6 套扩到 13 套：新增 `stripe` / `dots` / `grid` / `wave` / `diagonal` / `mesh` 程序化图案与 `gradient` 自定义双色渐变（起止色选择器 + 角度滑杆，`DesignSpec.gradientStart/End/Angle`）。

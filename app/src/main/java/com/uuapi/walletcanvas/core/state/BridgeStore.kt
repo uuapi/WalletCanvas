@@ -167,6 +167,8 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                     put("revision", v.revision)
                     put("tag", v.tag)
                     put("history", JSONArray(v.history))
+                    put("hidden", v.hidden)
+                    put("rotateDesignIds", JSONArray(v.rotateDesignIds))
                 }) }
             })
             put("designs", JSONObject().apply {
@@ -193,6 +195,8 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                     val v = obj.getJSONObject(key)
                     val history = mutableListOf<String>()
                     v.optJSONArray("history")?.let { ha -> for (i in 0 until ha.length()) history += ha.getString(i) }
+                    val rotate = mutableListOf<String>()
+                    v.optJSONArray("rotateDesignIds")?.let { ra -> for (i in 0 until ra.length()) rotate += ra.getString(i) }
                     cards[key] = CardDesign(
                         cardKey = key,
                         listDesignId = v.optString("listDesignId").ifBlank { null },
@@ -201,6 +205,8 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                         revision = v.optLong("revision"),
                         tag = v.optString("tag", ""),
                         history = history,
+                        hidden = v.optBoolean("hidden", false),
+                        rotateDesignIds = rotate,
                     )
                 }
             }
@@ -245,7 +251,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             )
         }
 
-        private fun designToJson(d: DesignSpec): JSONObject = JSONObject().apply {
+        fun designToJson(d: DesignSpec): JSONObject = JSONObject().apply {
             put("id", d.id); put("name", d.name); put("templateId", d.templateId)
             put("sourcePath", d.sourcePath)
             put("brightness", d.brightness); put("shade", d.shade)
@@ -256,6 +262,9 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             put("accentFromCard", d.accentFromCard)
             put("gradientStart", d.gradientStart); put("gradientEnd", d.gradientEnd)
             put("gradientAngle", d.gradientAngle.toDouble())
+            put("photoRotation", d.photoRotation); put("photoFlip", d.photoFlip)
+            put("shine", d.shine); put("borderColor", d.borderColor)
+            put("borderWidth", d.borderWidth.toDouble())
             put("mosaicRects", JSONArray().apply {
                 d.mosaicRects.forEach { r -> put(JSONObject().apply {
                     put("x", r.x.toDouble()); put("y", r.y.toDouble())
@@ -269,11 +278,12 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                     put("y", l.y); put("scale", l.scale); put("alpha", l.alpha)
                     put("kind", l.kind); put("text", l.text); put("color", l.color); put("size", l.size)
                     put("bold", l.bold); put("shadow", l.shadow); put("align", l.align)
+                    put("typeface", l.typeface)
                 }) }
             })
         }
 
-        private fun designFromJson(o: JSONObject): DesignSpec {
+        fun designFromJson(o: JSONObject): DesignSpec {
             val layers = mutableListOf<LayerSpec>()
             o.optJSONArray("layers")?.let { arr ->
                 for (i in 0 until arr.length()) {
@@ -292,6 +302,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                         bold = v.optBoolean("bold", true),
                         shadow = v.optBoolean("shadow", false),
                         align = v.optString("align", "left"),
+                        typeface = v.optString("typeface", "sans"),
                     )
                 }
             }
@@ -325,6 +336,11 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                 gradientEnd = o.optInt("gradientEnd", 0),
                 gradientAngle = o.optDouble("gradientAngle", 45.0).toFloat(),
                 mosaicRects = mosaicRects,
+                photoRotation = o.optInt("photoRotation", 0),
+                photoFlip = o.optBoolean("photoFlip", false),
+                shine = o.optBoolean("shine", false),
+                borderColor = o.optInt("borderColor", 0),
+                borderWidth = o.optDouble("borderWidth", 0.0).toFloat(),
                 updatedAt = o.optLong("updatedAt"),
             )
         }

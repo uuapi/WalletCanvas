@@ -55,6 +55,9 @@ object ArtworkKeys {
         return sha256("$designId:$updatedAt$suffix")
     }
 
+    /** Card kind guess based on URL keywords; used for type labels and template suggestions. */
+    fun kindOf(url: String): CardKind = guessKind(url)
+
     private fun guessKind(url: String): CardKind = when {
         url.contains("transit", true) || url.contains("ipass", true) || url.contains("octopus", true) -> CardKind.TRANSIT
         url.contains("ticket", true) || url.contains("boarding", true) || url.contains("event", true) -> CardKind.PASS

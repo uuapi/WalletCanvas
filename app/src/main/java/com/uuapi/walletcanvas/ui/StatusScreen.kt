@@ -1,6 +1,7 @@
 package com.uuapi.walletcanvas.ui
 
 import android.content.Intent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +25,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.uuapi.apkuikit.ApkUiKitText
 import com.uuapi.apkuikit.ApkUiTextRole
@@ -44,6 +49,7 @@ import com.uuapi.walletcanvas.core.model.TimelineKind
 import com.uuapi.walletcanvas.core.root.RootShell
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
+import com.uuapi.walletcanvas.core.state.HitSample
 import com.uuapi.walletcanvas.core.state.StateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -60,6 +66,7 @@ private data class StatusSnapshot(
     val walletVersionName: String?,
     val previousWalletVersion: String?,
     val walletUpdateWarning: Boolean,
+    val hitSamples: List<HitSample>,
 )
 
 private fun loadStatusSnapshot(
@@ -80,7 +87,11 @@ private fun loadStatusSnapshot(
     }
     val updateWarning = !walletVersionName.isNullOrBlank() &&
         previous != null && previous != walletVersionName && status.hookSites == 0
-    return StatusSnapshot(status, config, rootOk, seen.size, walletVersionName, previous, updateWarning)
+    stateStore.addHitSample(status.resolveCount, status.hitCount)
+    return StatusSnapshot(
+        status, config, rootOk, seen.size, walletVersionName, previous, updateWarning,
+        stateStore.hitSamples(),
+    )
 }
 
 fun LazyListScope.StatusScreen(
@@ -210,6 +221,20 @@ fun LazyListScope.StatusScreen(
         }
         Spacer(Modifier.height(16.dp))
 
+        if (snap.hitSamples.size >= 2) {
+            SectionHeader("命中趋势（最近 ${snap.hitSamples.size} 次采样）")
+            GroupCard {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
+                    HitSparkline(samples = snap.hitSamples)
+                    Spacer(Modifier.height(6.dp))
+                    val last = snap.hitSamples.last()
+                    val ratio = if (last.resolve > 0) last.hit * 100 / last.resolve else 0
+                    ApkUiKitText("累计解析 ${last.resolve} · 命中 ${last.hit} · 命中率 $ratio%", role = ApkUiTextRole.Note)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+
         if (status.suggestedSites.isNotEmpty()) {
             SectionHeader("推荐位点（来自自动位点调用栈）")
             GroupCard {
@@ -305,6 +330,35 @@ fun LazyListScope.StatusScreen(
             )
         }
         Spacer(Modifier.height(96.dp))
+    }
+}
+
+/** Mini line chart of hit ratio (hit / resolve) over the recorded samples. */
+@Composable
+private fun HitSparkline(samples: List<HitSample>) {
+    val lineColor = MaterialTheme.colorScheme.primary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    Canvas(Modifier.fillMaxWidth().height(84.dp)) {
+        val ratios = samples.map { s ->
+            if (s.resolve > 0) (s.hit.toFloat() / s.resolve).coerceIn(0f, 1f) else 0f
+        }
+        val w = size.width
+        val h = size.height
+        drawLine(gridColor, Offset(0f, h), Offset(w, h), strokeWidth = 1.5f)
+        if (ratios.size < 2) return@Canvas
+        val stepX = w / (ratios.size - 1)
+        val path = Path()
+        ratios.forEachIndexed { index, ratio ->
+            val x = index * stepX
+            val y = h - ratio * (h - 8f) - 4f
+            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, lineColor, style = Stroke(width = 3f, cap = StrokeCap.Round))
+        ratios.forEachIndexed { index, ratio ->
+            val x = index * stepX
+            val y = h - ratio * (h - 8f) - 4f
+            drawCircle(lineColor, radius = 3.5f, center = Offset(x, y))
+        }
     }
 }
 

@@ -36,6 +36,8 @@ data class LayerSpec(
     val shadow: Boolean = false,
     /** Text alignment around x: left | center | right */
     val align: String = "left",
+    /** sans | serif | monospace | cursive */
+    val typeface: String = "sans",
 )
 
 /** Fractional rectangle (0..1 of card size) redacted with a mosaic before layers are drawn. */
@@ -70,6 +72,14 @@ data class DesignSpec(
     val gradientAngle: Float = 45f,
     /** Redaction rectangles drawn as mosaic over the base image. */
     val mosaicRects: List<MosaicRect> = emptyList(),
+    /** Photo orientation: rotation in degrees (0 / 90 / 180 / 270) and horizontal flip. */
+    val photoRotation: Int = 0,
+    val photoFlip: Boolean = false,
+    /** Glossy diagonal highlight overlay and optional outline. */
+    val shine: Boolean = false,
+    val borderColor: Int = 0,
+    /** Outline width as a fraction of card height; 0 = no border. */
+    val borderWidth: Float = 0f,
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
@@ -83,6 +93,10 @@ data class CardDesign(
     val tag: String = "",
     /** Previous slot mappings encoded as "listId|tapId", newest last (max 5). */
     val history: List<String> = emptyList(),
+    /** Per-card privacy: only this card is served the privacy artwork. */
+    val hidden: Boolean = false,
+    /** Per-card rotation: design ids picked by epoch day (empty = off). */
+    val rotateDesignIds: List<String> = emptyList(),
 )
 
 data class BridgeConfig(
@@ -98,7 +112,7 @@ data class BridgeConfig(
 )
 
 data class SkinRule(
-    val trigger: String = "dark_mode", // dark_mode | schedule | schedule_weekend | daily_rotate
+    val trigger: String = "dark_mode", // dark_mode | schedule | schedule_weekend | daily_rotate | charging | low_battery
     val theme: String = "night",
     val enabled: Boolean = false,
     /** For schedule: local-time window [startMinute, endMinute); -1 means unset. */

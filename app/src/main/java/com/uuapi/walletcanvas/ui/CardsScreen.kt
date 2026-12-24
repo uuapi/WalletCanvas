@@ -1,6 +1,7 @@
 package com.uuapi.walletcanvas.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,12 +35,15 @@ import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.apkuikit.TopBarTitle
 import com.uuapi.apkuikit.theme.StatusLevel
 import com.uuapi.walletcanvas.core.artwork.DesignCatalog
+import com.uuapi.walletcanvas.core.discovery.ArtworkKeys
 import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.BridgeConfig
+import com.uuapi.walletcanvas.core.model.CardKind
 import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.model.SeenEntry
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
+import com.uuapi.walletcanvas.core.state.StateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,6 +56,7 @@ private fun loadCardsSnapshot(bridge: BridgeStore): CardsSnapshot =
 fun LazyListScope.CardsScreen(
     bridge: BridgeStore,
     coordinator: ArtworkCoordinator,
+    stateStore: StateStore,
     revision: Int,
     onRefresh: () -> Unit,
     toast: ToastHostState,
@@ -67,9 +73,15 @@ fun LazyListScope.CardsScreen(
         var showBatch by remember { mutableStateOf(false) }
         var batchSlot by remember { mutableStateOf("list") }
         var tagDraft by remember { mutableStateOf("") }
+        var rotateDraft by remember { mutableStateOf(listOf<String>()) }
 
         LaunchedEffect(selectedCard) {
-            tagDraft = selectedCard?.let { entry -> snapshot?.config?.cards?.get(entry.sha256)?.tag.orEmpty() }.orEmpty()
+            val entry = selectedCard
+            tagDraft = entry?.let { snapshot?.config?.cards?.get(it.sha256)?.tag.orEmpty() }.orEmpty()
+            rotateDraft = entry?.let { e ->
+                snapshot?.config?.cards?.get(e.sha256)?.rotateDesignIds
+                    ?.map { it.removePrefix("builtin_") }.orEmpty()
+            }.orEmpty()
         }
 
         // Composition, PNG compression and `su` writes all run on the IO dispatcher.
@@ -198,7 +210,16 @@ fun LazyListScope.CardsScreen(
                         }
                         Spacer(Modifier.height(2.dp))
                         val slots = buildString {
+                            val kindLabel = when (ArtworkKeys.kindOf(entry.url)) {
+                                CardKind.TRANSIT -> "公交"
+                                CardKind.PASS -> "票券"
+                                CardKind.PAYMENT -> "支付"
+                                CardKind.UNKNOWN -> "未知"
+                            }
+                            append("[$kindLabel] ")
                             if (!card?.tag.isNullOrBlank()) append("#${card?.tag}  ")
+                            if (card?.hidden == true) append("已隐藏  ")
+                            if (!card?.rotateDesignIds.isNullOrEmpty()) append("轮换×${card?.rotateDesignIds?.size}  ")
                             card?.listDesignId?.let { append("列表 ").append(it.removePrefix("builtin_")).append("  ") }
                             card?.tapDesignId?.let { append("刷卡 ").append(it.removePrefix("builtin_")).append("  ") }
                         }.trim()
@@ -249,7 +270,43 @@ fun LazyListScope.CardsScreen(
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
+                val kind = ArtworkKeys.kindOf(card.url)
+                val recommended = when (kind) {
+                    CardKind.TRANSIT -> "ocean"
+                    CardKind.PASS -> "holo"
+                    else -> "violet"
+                }
+                val kindText = when (kind) {
+                    CardKind.TRANSIT -> "公交卡"
+                    CardKind.PASS -> "票券"
+                    CardKind.PAYMENT -> "支付卡"
+                    CardKind.UNKNOWN -> "未知类型"
+                }
+                OutlinedButton(
+                    onClick = {
+                        selectedCard = null
+                        runAction {
+                            val designId = ensureTemplateDesign(bridge, recommended)
+                            coordinator.apply(card.sha256, designId, slot = slot)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("推荐模板：${DesignCatalog.label(recommended)}（$kindText）") }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        ApkUiKitText("单卡隐藏", role = ApkUiTextRole.ActionLabel)
+                        ApkUiKitText("仅这张卡显示隐私素卡，其他卡不受影响", role = ApkUiTextRole.Note)
+                    }
+                    Switch(
+                        checked = card.let { snapshot?.config?.cards?.get(it.sha256)?.hidden } == true,
+                        onCheckedChange = { hidden ->
+                            runAction { coordinator.setCardHidden(card.sha256, hidden) }
+                        },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 ApkUiKitText("内置设计（Zeta 模板）", role = ApkUiTextRole.Note)
                 Spacer(Modifier.height(8.dp))
                 DesignCatalog.ids.chunked(3).forEach { rowIds ->
@@ -291,6 +348,33 @@ fun LazyListScope.CardsScreen(
                     onClick = { runAction { coordinator.setCardTag(card.sha256, tagDraft) } },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("保存标签") }
+                Spacer(Modifier.height(10.dp))
+                ApkUiKitText("多设计轮换（每日按日期切换，已选 ${rotateDraft.size}）", role = ApkUiTextRole.Note)
+                Spacer(Modifier.height(6.dp))
+                DesignCatalog.ids.take(6).chunked(3).forEach { rowIds ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        rowIds.forEach { templateId ->
+                            val chosen = templateId in rotateDraft
+                            if (chosen) {
+                                Button(
+                                    onClick = { rotateDraft = rotateDraft - templateId },
+                                    modifier = Modifier.weight(1f),
+                                ) { Text(DesignCatalog.label(templateId), maxLines = 1) }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { rotateDraft = rotateDraft + templateId },
+                                    modifier = Modifier.weight(1f),
+                                ) { Text(DesignCatalog.label(templateId), maxLines = 1) }
+                            }
+                        }
+                        repeat(3 - rowIds.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                OutlinedButton(
+                    onClick = { runAction { coordinator.setCardRotation(card.sha256, rotateDraft) } },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (rotateDraft.isEmpty()) "关闭轮换" else "保存轮换（${rotateDraft.size} 个设计）") }
                 Spacer(Modifier.height(12.dp))
             }
         }
@@ -346,6 +430,7 @@ fun LazyListScope.CardsScreen(
                 artUrl = card.url,
                 slot = slot,
                 coordinator = coordinator,
+                stateStore = stateStore,
                 toast = toast,
                 onDismiss = { editorCard = null },
                 onRefresh = onRefresh,

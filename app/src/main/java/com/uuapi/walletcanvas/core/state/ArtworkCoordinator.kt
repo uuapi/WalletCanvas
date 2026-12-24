@@ -60,6 +60,8 @@ class ArtworkCoordinator(
             revision = (previous?.revision ?: 0L) + 1,
             tag = previous?.tag.orEmpty(),
             history = history,
+            hidden = previous?.hidden ?: false,
+            rotateDesignIds = previous?.rotateDesignIds.orEmpty(),
         )
         val next = config.copy(cards = config.cards + (cardKey to nextDesign))
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入映射失败")
@@ -95,6 +97,146 @@ class ArtworkCoordinator(
         val next = config.copy(cards = config.cards + (cardKey to card.copy(tag = tag.trim().take(16))))
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入标签失败，请检查 root 权限")
         ApplyResult(true, "标签已保存")
+    }
+
+    /** Per-card privacy: hides only this card behind the privacy artwork. */
+    fun setCardHidden(cardKey: String, hidden: Boolean): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        val card = config.cards[cardKey]
+            ?: return ApplyResult(false, "请先为该卡片套用一次设计")
+        if (hidden) {
+            val path = "${RootShell.BRIDGE_DIR}/artworks/__privacy.png"
+            if (!bridge.existsAbsolute(path)) writeSpecialArtwork("privacy")
+        }
+        val next = config.copy(cards = config.cards + (cardKey to card.copy(hidden = hidden)))
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        state.addEvent(TimelineKind.STATUS, if (hidden) "已隐藏卡片" else "已取消隐藏卡片", cardKey)
+        ApplyResult(true, if (hidden) "此卡已切换为隐私素卡" else "此卡已恢复显示")
+    }
+
+    /** Configures per-card daily rotation among the given built-in template ids (empty = off). */
+    fun setCardRotation(cardKey: String, templateIds: List<String>): ApplyResult = synchronized(lock) {
+        var config = bridge.readConfig()
+        val card = config.cards[cardKey]
+            ?: return ApplyResult(false, "请先为该卡片套用一次设计")
+        val ids = mutableListOf<String>()
+        templateIds.filter { it in DesignCatalog.ids }.distinct().forEach { templateId ->
+            val id = "builtin_$templateId"
+            val ensured = ensureBuiltinDesign(config, id, DesignCatalog.label(templateId), templateId)
+            config = ensured.second
+            ids += id
+        }
+        val next = config.copy(cards = config.cards + (cardKey to card.copy(rotateDesignIds = ids)))
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        ids.forEach { id -> next.designs[id]?.let { publishIfMissing(it) } }
+        state.addEvent(
+            TimelineKind.STATUS,
+            if (ids.isEmpty()) "已关闭卡片轮换" else "已开启卡片轮换",
+            "${ids.size} 个设计",
+        )
+        ApplyResult(true, if (ids.isEmpty()) "已关闭轮换" else "已开启每日轮换（${ids.size} 个设计）")
+    }
+
+    /** Enables the `charging` rule: while charging, cards use the built-in aurora design. */
+    fun setChargingRule(enabled: Boolean): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        val ensured = ensureBuiltinDesign(config, CHARGING_THEME_ID, "Aurora", "aurora")
+        val rules = ensured.second.rules.filterNot { it.trigger == "charging" } +
+            SkinRule(trigger = "charging", theme = CHARGING_THEME_ID, enabled = enabled)
+        val next = ensured.second.copy(rules = rules)
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        if (enabled) publishIfMissing(ensured.first)
+        RootShell.forceStopWallet()
+        state.addEvent(TimelineKind.STATUS, if (enabled) "已开启充电中换肤" else "已关闭充电中换肤")
+        ApplyResult(true, if (enabled) "已开启充电中换肤，正在重启 Wallet" else "已关闭充电中换肤，正在重启 Wallet")
+    }
+
+    /** Enables the `low_battery` rule: below 20% battery, cards use the built-in midnight design. */
+    fun setLowBatteryRule(enabled: Boolean): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        val ensured = ensureBuiltinDesign(config, DARK_THEME_ID, "Midnight", "midnight")
+        val rules = ensured.second.rules.filterNot { it.trigger == "low_battery" } +
+            SkinRule(trigger = "low_battery", theme = DARK_THEME_ID, enabled = enabled)
+        val next = ensured.second.copy(rules = rules)
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        if (enabled) publishIfMissing(ensured.first)
+        RootShell.forceStopWallet()
+        state.addEvent(TimelineKind.STATUS, if (enabled) "已开启低电量换肤" else "已关闭低电量换肤")
+        ApplyResult(true, if (enabled) "已开启低电量换肤，正在重启 Wallet" else "已关闭低电量换肤，正在重启 Wallet")
+    }
+
+    /** Renames a saved design. */
+    fun renameDesign(designId: String, newName: String): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        val spec = config.designs[designId] ?: return ApplyResult(false, "找不到设计")
+        val trimmed = newName.trim().take(24)
+        if (trimmed.isEmpty()) return ApplyResult(false, "名称不能为空")
+        val next = config.copy(designs = config.designs + (designId to spec.copy(name = trimmed)))
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        ApplyResult(true, "已重命名为「$trimmed」")
+    }
+
+    /** Deletes a design and strips it from every card mapping. */
+    fun deleteDesign(designId: String): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        if (!config.designs.containsKey(designId)) return ApplyResult(false, "找不到设计")
+        val updatedCards = config.cards.mapValues { (_, card) ->
+            card.copy(
+                listDesignId = card.listDesignId?.takeIf { it != designId },
+                tapDesignId = card.tapDesignId?.takeIf { it != designId },
+                rotateDesignIds = card.rotateDesignIds.filter { it != designId },
+                history = card.history.map { entry ->
+                    val parts = entry.split('|', limit = 2)
+                    val list = parts.getOrNull(0)?.takeIf { it.isNotBlank() && it != designId }.orEmpty()
+                    val tap = parts.getOrNull(1)?.takeIf { it.isNotBlank() && it != designId }.orEmpty()
+                    "$list|$tap"
+                },
+            )
+        }
+        val next = config.copy(designs = config.designs - designId, cards = updatedCards)
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        RootShell.forceStopWallet()
+        state.addEvent(TimelineKind.STATUS, "已删除设计", designId)
+        ApplyResult(true, "已删除设计并清理映射")
+    }
+
+    /** Serialises selected (or all) designs as a portable design pack JSON. */
+    fun exportDesignPack(designIds: List<String>? = null): String {
+        val config = bridge.readConfig()
+        val specs = if (designIds == null) config.designs.values.toList()
+        else designIds.mapNotNull { config.designs[it] }
+        val array = org.json.JSONArray()
+        specs.forEach { array.put(BridgeStore.designToJson(it)) }
+        return org.json.JSONObject().apply {
+            put("walletcanvas.designs", 1)
+            put("exportedAt", System.currentTimeMillis())
+            put("designs", array)
+        }.toString(2)
+    }
+
+    /** Merges designs from a design pack JSON; conflicting ids get a numeric suffix. */
+    fun importDesignPack(text: String): ApplyResult = synchronized(lock) {
+        val parsed = runCatching {
+            val root = org.json.JSONObject(text)
+            val arr = root.getJSONArray("designs")
+            (0 until arr.length()).map { BridgeStore.designFromJson(arr.getJSONObject(it)) }
+        }.getOrNull() ?: return ApplyResult(false, "不是有效的设计包文件")
+        if (parsed.isEmpty()) return ApplyResult(false, "设计包里没有设计")
+        val config = bridge.readConfig()
+        val designs = config.designs.toMutableMap()
+        var added = 0
+        parsed.forEach { spec ->
+            val baseId = spec.id.ifBlank { "pack_${System.currentTimeMillis()}" }
+            var id = baseId
+            var suffix = 1
+            while (designs.containsKey(id)) { id = "${baseId}_${suffix++}" }
+            designs[id] = spec.copy(id = id, updatedAt = System.currentTimeMillis())
+            added++
+        }
+        val next = config.copy(designs = designs)
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        state.addEvent(TimelineKind.BACKUP, "已导入设计包", "$added 个设计")
+        ApplyResult(true, "已导入 $added 个设计")
     }
 
     private fun encodeSlots(listId: String?, tapId: String?): String? {
@@ -239,7 +381,8 @@ class ArtworkCoordinator(
         val config = bridge.readConfig()
         val needed = linkedMapOf<String, Pair<DesignSpec, String?>>()
         config.cards.forEach { (cardKey, card) ->
-            listOfNotNull(card.listDesignId, card.tapDesignId).forEach { id ->
+            val referenced = listOfNotNull(card.listDesignId, card.tapDesignId) + card.rotateDesignIds
+            referenced.forEach { id ->
                 config.designs[id]?.let { spec ->
                     val hash = ArtworkKeys.artworkHash(id, spec.updatedAt, cardKey, spec.accentFromCard)
                     needed[hash] = spec to cardKey
@@ -413,6 +556,7 @@ class ArtworkCoordinator(
     companion object {
         const val BUILTIN_FALLBACK_ID = "builtin_violet"
         const val DARK_THEME_ID = "builtin_midnight"
+        const val CHARGING_THEME_ID = "builtin_aurora"
         /** Sat + Sun bits in the Mon=bit0 … Sun=bit6 mask. */
         const val WEEKEND_MASK = 0b1100000
     }
