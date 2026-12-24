@@ -1,5 +1,7 @@
 # WalletCanvas
 
+[![Android CI](https://github.com/uuapi/WalletCanvas/actions/workflows/android.yml/badge.svg)](https://github.com/uuapi/WalletCanvas/actions/workflows/android.yml)
+
 Google Wallet 卡面自定义 LSPosed 模块 —— 按**效果级去重**融合 `gwallet-cardart` 与 `ZetaCard` 的全部用户可见能力，并以 ApkUiKit 的 COUI 皮肤提供四页签管理界面。
 
 > 包名：`io.github.uuapi.walletcanvas` · 框架：libxposed API 102 · 作用域：仅 `com.google.android.apps.walletnfcrel` · 许可：GPL-3.0
@@ -90,3 +92,12 @@ App 进程 (RootFs)                      Google Wallet 进程 (LocalFs)
 - [`uuapi/fcmfix`](https://github.com/uuapi/fcmfix)：四页签信息架构与 libxposed API 102 工程范式。
 
 本工程采用 **GPL-3.0**（因链接 GPL-3.0 的 ApkUiKit），详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+
+---
+
+## 提交到 LSPosed 模块仓库
+
+CI 发布的 tag 遵循 `<versionCode>-<versionName>`（如 `1-0.1.0`），符合 LSPosed 仓库规范。收录流程：
+
+1. 在 https://modules.lsposed.org/submission 提交 `[submission] io.github.uuapi.walletcanvas` 并接受维护者邀请，创建 `Xposed-Modules-Repo/io.github.uuapi.walletcanvas`；
+2. 在 `uuapi/fcmfix` 的 `mirror/modules.txt` 增加一行 `uuapi/WalletCanvas io.github.uuapi.walletcanvas`，并补充 `mirror/descriptions/io.github.uuapi.walletcanvas.txt`，由中心镜像流水线自动同步 Release 与文档。
