@@ -113,11 +113,13 @@ fun DesignEditorScreen(
     toast: ToastHostState,
     onDismiss: () -> Unit,
     onRefresh: () -> Unit,
+    initialPhotoPath: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var templateId by remember { mutableStateOf("violet") }
-    var photoPath by remember { mutableStateOf<String?>(null) }
+    var templateId by remember { mutableStateOf("gradient") }
+    var photoPath by remember { mutableStateOf(initialPhotoPath) }
+    var showLibrary by remember { mutableStateOf(false) }
     var brightness by remember { mutableFloatStateOf(1f) }
     var shade by remember { mutableFloatStateOf(0f) }
     var showName by remember { mutableStateOf(true) }
@@ -463,6 +465,10 @@ fun DesignEditorScreen(
                     onClick = { picker.launch("image/*") },
                     modifier = Modifier.weight(1f),
                 ) { Text(if (photoPath == null) "导入照片" else "更换照片") }
+                OutlinedButton(
+                    onClick = { showLibrary = true },
+                    modifier = Modifier.weight(1f),
+                ) { Text("素材库") }
                 if (photoPath != null) {
                     OutlinedButton(
                         onClick = { photoPath = null },
@@ -847,10 +853,23 @@ fun DesignEditorScreen(
             Spacer(Modifier.height(16.dp))
         }
     }
+
+    if (showLibrary) {
+        LibraryScreen(
+            toast = toast,
+            onDismiss = { showLibrary = false },
+            onPicked = { path ->
+                showLibrary = false
+                pushUndo()
+                photoPath = path
+                toast.success("已载入素材库卡面，可继续调整参数")
+            },
+        )
+    }
 }
 
 internal fun recipeToJson(spec: DesignSpec): String = JSONObject().apply {
-    put("templateId", spec.templateId.takeIf { it != "custom" } ?: "violet")
+    put("templateId", spec.templateId.takeIf { it != "custom" } ?: "gradient")
     put("brightness", spec.brightness.toDouble())
     put("shade", spec.shade.toDouble())
     put("showCardName", spec.showCardName)
@@ -922,7 +941,7 @@ internal fun parseRecipe(text: String): DesignSpec? = runCatching {
     DesignSpec(
         id = "recipe",
         name = "recipe",
-        templateId = o.optString("templateId", "violet").takeIf { it in DesignCatalog.ids } ?: "violet",
+        templateId = o.optString("templateId", "gradient").takeIf { it in DesignCatalog.ids } ?: "gradient",
         layers = layers,
         brightness = o.optDouble("brightness", 1.0).toFloat().coerceIn(0.5f, 1.5f),
         shade = o.optDouble("shade", 0.0).toFloat().coerceIn(0f, 0.6f),

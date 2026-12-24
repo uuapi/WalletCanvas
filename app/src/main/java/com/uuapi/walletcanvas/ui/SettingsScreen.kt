@@ -179,7 +179,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_wc_add,
                 title = "新卡自动套肤",
-                summary = "未单独映射的新卡自动使用内置默认设计（violet）",
+                summary = "未单独映射的新卡自动使用内置默认设计（渐变）",
                 checked = config.autoSkinNewCards,
             ) { enabled ->
                 runAction { coordinator.setAutoSkinNewCards(enabled) }
@@ -205,7 +205,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_wc_cards,
                 title = "深色自动换肤",
-                summary = "系统夜间模式时全部卡片切换为内置 Midnight 设计（由 Hook 进程判定）",
+                summary = "系统夜间模式时全部卡片切换为内置 Carbon 设计（由 Hook 进程判定）",
                 checked = config.rules.any { it.trigger == "dark_mode" && it.enabled },
             ) { enabled ->
                 runAction { coordinator.setDarkModeRule(enabled) }
@@ -214,7 +214,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_wc_time,
                 title = "定时换肤（每天 22:00–07:00）",
-                summary = "本地时间落在夜间时段时使用 Midnight 设计，白天恢复原映射",
+                summary = "本地时间落在夜间时段时使用 Carbon 设计，白天恢复原映射",
                 checked = config.rules.any { it.trigger == "schedule" && it.enabled },
             ) { enabled ->
                 runAction { coordinator.setScheduleRule(enabled, weekendOnly = false) }
@@ -223,7 +223,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_wc_time,
                 title = "周末定时换肤（周六日 22:00–07:00）",
-                summary = "仅在周六、周日夜间时段使用 Midnight 设计",
+                summary = "仅在周六、周日夜间时段使用 Carbon 设计",
                 checked = config.rules.any { it.trigger == "schedule_weekend" && it.enabled },
             ) { enabled ->
                 runAction { coordinator.setScheduleRule(enabled, weekendOnly = true) }
@@ -232,7 +232,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_wc_time,
                 title = "每日轮换",
-                summary = "按日期在 6 套内置设计之间轮换（同一卡当天固定）",
+                summary = "按日期在 10 套内置设计之间轮换（同一卡当天固定）",
                 checked = config.rules.any { it.trigger == "daily_rotate" && it.enabled },
             ) { enabled ->
                 runAction { coordinator.setDailyRotateRule(enabled) }
@@ -240,8 +240,8 @@ fun LazyListScope.SettingsScreen(
             RowDivider()
             SettingsSwitchRow(
                 icon = R.drawable.ic_wc_tune,
-                title = "充电中换肤（Aurora）",
-                summary = "读取电池状态文件，充电或已充满时使用 Aurora 设计",
+                title = "充电中换肤（棱镜）",
+                summary = "读取电池状态文件，充电或已充满时使用棱镜设计",
                 checked = config.rules.any { it.trigger == "charging" && it.enabled },
             ) { enabled ->
                 runAction { coordinator.setChargingRule(enabled) }
@@ -249,8 +249,8 @@ fun LazyListScope.SettingsScreen(
             RowDivider()
             SettingsSwitchRow(
                 icon = R.drawable.ic_wc_info,
-                title = "低电量换肤（<20% → Midnight）",
-                summary = "电量低于 20% 时使用 Midnight 设计",
+                title = "低电量换肤（<20% → 碳纤）",
+                summary = "电量低于 20% 时使用碳纤设计",
                 checked = config.rules.any { it.trigger == "low_battery" && it.enabled },
             ) { enabled ->
                 runAction { coordinator.setLowBatteryRule(enabled) }

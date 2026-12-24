@@ -71,6 +71,8 @@ fun LazyListScope.CardsScreen(
         var busy by remember { mutableStateOf(false) }
         var selectedCard by remember { mutableStateOf<SeenEntry?>(null) }
         var editorCard by remember { mutableStateOf<SeenEntry?>(null) }
+        var editorPhoto by remember { mutableStateOf<String?>(null) }
+        var libraryCard by remember { mutableStateOf<SeenEntry?>(null) }
         var slot by remember { mutableStateOf("list") }
         var query by remember { mutableStateOf("") }
         var filter by remember { mutableStateOf("all") }
@@ -297,9 +299,9 @@ fun LazyListScope.CardsScreen(
                 Spacer(Modifier.height(10.dp))
                 val kind = ArtworkKeys.kindOf(card.url)
                 val recommended = when (kind) {
-                    CardKind.TRANSIT -> "ocean"
-                    CardKind.PASS -> "holo"
-                    else -> "violet"
+                    CardKind.TRANSIT -> "mesh"
+                    CardKind.PASS -> "prism"
+                    else -> "gradient"
                 }
                 val kindText = when (kind) {
                     CardKind.TRANSIT -> "公交卡"
@@ -331,7 +333,7 @@ fun LazyListScope.CardsScreen(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                ApkUiKitText("内置设计（Zeta 模板）", role = ApkUiTextRole.Note)
+                ApkUiKitText("内置设计", role = ApkUiTextRole.Note)
                 Spacer(Modifier.height(8.dp))
                 DesignCatalog.ids.chunked(3).forEach { rowIds ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -355,10 +357,19 @@ fun LazyListScope.CardsScreen(
                 OutlinedButton(
                     onClick = {
                         selectedCard = null
+                        editorPhoto = null
                         editorCard = card
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("自定义设计（照片 / 参数 / 图层 / 打码）") }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        selectedCard = null
+                        libraryCard = card
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("从素材库选图（Cardentify / CardArt）") }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = tagDraft,
@@ -375,7 +386,7 @@ fun LazyListScope.CardsScreen(
                 Spacer(Modifier.height(10.dp))
                 ApkUiKitText("多设计轮换（每日按日期切换，已选 ${rotateDraft.size}）", role = ApkUiTextRole.Note)
                 Spacer(Modifier.height(6.dp))
-                DesignCatalog.ids.take(6).chunked(3).forEach { rowIds ->
+                DesignCatalog.ids.chunked(3).forEach { rowIds ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         rowIds.forEach { templateId ->
                             val chosen = templateId in rotateDraft
@@ -447,6 +458,18 @@ fun LazyListScope.CardsScreen(
             }
         }
 
+        libraryCard?.let { card ->
+            LibraryScreen(
+                toast = toast,
+                onDismiss = { libraryCard = null },
+                onPicked = { path ->
+                    libraryCard = null
+                    editorPhoto = path
+                    editorCard = card
+                },
+            )
+        }
+
         editorCard?.let { card ->
             DesignEditorScreen(
                 cardKey = card.sha256,
@@ -456,8 +479,9 @@ fun LazyListScope.CardsScreen(
                 coordinator = coordinator,
                 stateStore = stateStore,
                 toast = toast,
-                onDismiss = { editorCard = null },
+                onDismiss = { editorCard = null; editorPhoto = null },
                 onRefresh = onRefresh,
+                initialPhotoPath = editorPhoto,
             )
         }
     }

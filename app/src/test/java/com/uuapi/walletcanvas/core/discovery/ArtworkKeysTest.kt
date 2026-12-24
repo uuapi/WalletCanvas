@@ -71,12 +71,12 @@ class ArtworkKeysTest {
 
     @Test
     fun artworkHash_isStableWithoutAccentAndVariesPerCardWithAccent() {
-        val plainA = ArtworkKeys.artworkHash("builtin_violet", 100L, "cardA", accentFromCard = false)
-        val plainB = ArtworkKeys.artworkHash("builtin_violet", 100L, "cardB", accentFromCard = false)
+        val plainA = ArtworkKeys.artworkHash("builtin_gradient", 100L, "cardA", accentFromCard = false)
+        val plainB = ArtworkKeys.artworkHash("builtin_gradient", 100L, "cardB", accentFromCard = false)
         assertEquals(plainA, plainB)
 
-        val accentA = ArtworkKeys.artworkHash("builtin_violet", 100L, "cardA", accentFromCard = true)
-        val accentB = ArtworkKeys.artworkHash("builtin_violet", 100L, "cardB", accentFromCard = true)
+        val accentA = ArtworkKeys.artworkHash("builtin_gradient", 100L, "cardA", accentFromCard = true)
+        val accentB = ArtworkKeys.artworkHash("builtin_gradient", 100L, "cardB", accentFromCard = true)
         assertNotEquals(accentA, accentB)
         assertNotEquals(plainA, accentA)
     }

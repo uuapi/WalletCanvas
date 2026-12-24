@@ -376,18 +376,11 @@ object ArtworkComposer {
 /** Built-in designs rendered procedurally to exact card aspect ratio. */
 object DesignCatalog {
     val ids = listOf(
-        "violet", "midnight", "aurora", "ocean", "holo", "pearl",
-        "stripe", "dots", "grid", "wave", "diagonal", "mesh",
-        "carbon", "noise", "prism", "gradient",
+        "gradient", "stripe", "dots", "grid", "wave",
+        "diagonal", "mesh", "carbon", "noise", "prism",
     )
 
     fun label(id: String): String = when (id) {
-        "violet" -> "紫罗兰"
-        "midnight" -> "午夜"
-        "aurora" -> "极光"
-        "ocean" -> "海洋"
-        "holo" -> "霓虹"
-        "pearl" -> "珍珠"
         "stripe" -> "条纹"
         "dots" -> "圆点"
         "grid" -> "网格"
@@ -397,11 +390,11 @@ object DesignCatalog {
         "carbon" -> "碳纤"
         "noise" -> "颗粒"
         "prism" -> "棱镜"
-        "gradient" -> "自定义渐变"
+        "gradient" -> "渐变"
         else -> id
     }
 
-    fun resolve(templateId: String?): String = if (templateId in ids) templateId!! else "violet"
+    fun resolve(templateId: String?): String = if (templateId in ids) templateId!! else "gradient"
 
     fun renderGradient(w: Int, h: Int, startColor: Int, endColor: Int, angleDeg: Float): Bitmap {
         val start = if (startColor == 0) 0xFF4F46E5.toInt() else startColor
@@ -423,11 +416,6 @@ object DesignCatalog {
     fun render(templateId: String, w: Int, h: Int): Bitmap {
         val id = resolve(templateId)
         val colors = when (id) {
-            "midnight" -> intArrayOf(0xFF141B2D.toInt(), 0xFF0A0F1C.toInt(), 0xFF2C3E6B.toInt())
-            "aurora" -> intArrayOf(0xFF0F3D3E.toInt(), 0xFF16A085.toInt(), 0xFF7B2CBF.toInt())
-            "ocean" -> intArrayOf(0xFF0B3C5D.toInt(), 0xFF1D6FA5.toInt(), 0xFF38BDF8.toInt())
-            "holo" -> intArrayOf(0xFF4F46E5.toInt(), 0xFFEC4899.toInt(), 0xFF22D3EE.toInt())
-            "pearl" -> intArrayOf(0xFFE5E7EB.toInt(), 0xFFF8FAFC.toInt(), 0xFFCBD5E1.toInt())
             "stripe" -> intArrayOf(0xFF0F172A.toInt(), 0xFF1E3A8A.toInt(), 0xFF60A5FA.toInt())
             "dots" -> intArrayOf(0xFF1F2937.toInt(), 0xFF374151.toInt(), 0xFFF59E0B.toInt())
             "grid" -> intArrayOf(0xFF0B1220.toInt(), 0xFF0F766E.toInt(), 0xFF5EEAD4.toInt())
@@ -438,7 +426,7 @@ object DesignCatalog {
             "noise" -> intArrayOf(0xFF111827.toInt(), 0xFF1E293B.toInt(), 0xFF94A3B8.toInt())
             "prism" -> intArrayOf(0xFF0F172A.toInt(), 0xFF7C3AED.toInt(), 0xFFF472B6.toInt())
             "gradient" -> intArrayOf(0xFF4F46E5.toInt(), 0xFF22D3EE.toInt(), 0xFFA78BFA.toInt())
-            else -> intArrayOf(0xFF4C1D95.toInt(), 0xFF7C3AED.toInt(), 0xFFC084FC.toInt())
+            else -> intArrayOf(0xFF4F46E5.toInt(), 0xFF22D3EE.toInt(), 0xFFA78BFA.toInt())
         }
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)

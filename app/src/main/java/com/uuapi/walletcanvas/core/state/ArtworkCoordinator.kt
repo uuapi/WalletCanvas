@@ -137,10 +137,10 @@ class ArtworkCoordinator(
         ApplyResult(true, if (ids.isEmpty()) "已关闭轮换" else "已开启每日轮换（${ids.size} 个设计）")
     }
 
-    /** Enables the `charging` rule: while charging, cards use the built-in aurora design. */
+    /** Enables the `charging` rule: while charging, cards use the built-in prism design. */
     fun setChargingRule(enabled: Boolean): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
-        val ensured = ensureBuiltinDesign(config, CHARGING_THEME_ID, "Aurora", "aurora")
+        val ensured = ensureBuiltinDesign(config, CHARGING_THEME_ID, "Prism", "prism")
         val rules = ensured.second.rules.filterNot { it.trigger == "charging" } +
             SkinRule(trigger = "charging", theme = CHARGING_THEME_ID, enabled = enabled)
         val next = ensured.second.copy(rules = rules)
@@ -151,10 +151,10 @@ class ArtworkCoordinator(
         ApplyResult(true, if (enabled) "已开启充电中换肤，正在重启 Wallet" else "已关闭充电中换肤，正在重启 Wallet")
     }
 
-    /** Enables the `low_battery` rule: below 20% battery, cards use the built-in midnight design. */
+    /** Enables the `low_battery` rule: below 20% battery, cards use the built-in carbon design. */
     fun setLowBatteryRule(enabled: Boolean): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
-        val ensured = ensureBuiltinDesign(config, DARK_THEME_ID, "Midnight", "midnight")
+        val ensured = ensureBuiltinDesign(config, DARK_THEME_ID, "Carbon", "carbon")
         val rules = ensured.second.rules.filterNot { it.trigger == "low_battery" } +
             SkinRule(trigger = "low_battery", theme = DARK_THEME_ID, enabled = enabled)
         val next = ensured.second.copy(rules = rules)
@@ -301,7 +301,7 @@ class ArtworkCoordinator(
     }
 
     /**
-     * Enables the hook-side fallback that applies the built-in violet design to any card without
+     * Enables the hook-side fallback that applies the built-in gradient design to any card without
      * an explicit mapping. Ensures the built-in design and its artwork exist.
      */
     fun setAutoSkinNewCards(enabled: Boolean): ApplyResult = synchronized(lock) {
@@ -311,7 +311,7 @@ class ArtworkCoordinator(
             val fallback = DesignSpec(
                 id = BUILTIN_FALLBACK_ID,
                 name = "Violet",
-                templateId = "violet",
+                templateId = "gradient",
                 sourcePath = null,
             )
             next = next.copy(designs = next.designs + (fallback.id to fallback))
@@ -338,7 +338,7 @@ class ArtworkCoordinator(
 
     /**
      * Enables the `dark_mode` rule: when the system is in night mode the hook serves the
-     * built-in midnight design for every card. Ensures the theme design and artwork exist.
+     * built-in carbon design for every card. Ensures the theme design and artwork exist.
      */
     fun setDarkModeRule(enabled: Boolean): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
@@ -346,8 +346,8 @@ class ArtworkCoordinator(
         if (enabled && !designs.containsKey(DARK_THEME_ID)) {
             designs = designs + (DARK_THEME_ID to DesignSpec(
                 id = DARK_THEME_ID,
-                name = "Midnight",
-                templateId = "midnight",
+                name = "Carbon",
+                templateId = "carbon",
                 sourcePath = null,
             ))
         }
@@ -447,14 +447,14 @@ class ArtworkCoordinator(
     }
 
     /**
-     * Enables a schedule rule: 22:00–07:00 local time serves the built-in midnight design.
+     * Enables a schedule rule: 22:00–07:00 local time serves the built-in carbon design.
      * When [weekendOnly] is true the rule only applies on Saturday/Sunday (trigger
      * "schedule_weekend"), so both a daily and a weekend rule can coexist.
      */
     fun setScheduleRule(enabled: Boolean, weekendOnly: Boolean = false): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
         val trigger = if (weekendOnly) "schedule_weekend" else "schedule"
-        val theme = ensureBuiltinDesign(config, DARK_THEME_ID, "Midnight", "midnight")
+        val theme = ensureBuiltinDesign(config, DARK_THEME_ID, "Carbon", "carbon")
         val nextConfig = theme.second
         val rules = nextConfig.rules.filterNot { it.trigger == trigger } + SkinRule(
             trigger = trigger,
@@ -480,7 +480,7 @@ class ArtworkCoordinator(
     fun setDailyRotateRule(enabled: Boolean): ApplyResult = synchronized(lock) {
         var config = bridge.readConfig()
         val themes = mutableListOf<String>()
-        DesignCatalog.ids.take(6).forEach { templateId ->
+        DesignCatalog.ids.forEach { templateId ->
             val id = "builtin_$templateId"
             val ensured = ensureBuiltinDesign(config, id, templateId.replaceFirstChar { it.uppercase() }, templateId)
             config = ensured.second
@@ -570,9 +570,9 @@ class ArtworkCoordinator(
     }
 
     companion object {
-        const val BUILTIN_FALLBACK_ID = "builtin_violet"
-        const val DARK_THEME_ID = "builtin_midnight"
-        const val CHARGING_THEME_ID = "builtin_aurora"
+        const val BUILTIN_FALLBACK_ID = "builtin_gradient"
+        const val DARK_THEME_ID = "builtin_carbon"
+        const val CHARGING_THEME_ID = "builtin_prism"
         /** Sat + Sun bits in the Mon=bit0 … Sun=bit6 mask. */
         const val WEEKEND_MASK = 0b1100000
     }

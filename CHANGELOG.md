@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- 新增在线卡面素材库：Cardentify（`GET https://cards.no2.ac/api/cards` 全量索引，本地缓存 24h，可按名称 / 发卡行 / 品牌 / 卡种 / 国家 / BIN 过滤）与 CardArt（`GET https://cardart.cc/api/search?q=` 搜索，`w1536.webp` 起逐级回退到原图 PNG）。
+- 素材库面板：来源切换、搜索、分页加载、缩略图（内存 LRU + 360px 降采样）、单张按需下载到 `files/library/`，面板固定展示个人学习交流 / 禁止商用提示。
+- 选中素材后直接进入设计编辑器并作为底图（可继续亮度 / 阴影 / 打码 / 图层 / 徽标保留），入口在卡片面板「从素材库选图」与编辑器「素材库」按钮。
+- 移除 ZetaCard 风格的 6 套内置模板（violet / midnight / aurora / ocean / holo / pearl）：内置模板剩 10 套自有程序化模板；默认模板改为 `gradient`，深色 / 定时 / 低电量规则改为 `builtin_carbon`（碳纤），充电规则改为 `builtin_prism`（棱镜），新卡自动套肤回退 `builtin_gradient`，推荐模板对应改为 mesh / prism / gradient。
+- 新增 `CardLibraryTest`（过滤字段与文件名规则）。
+
 ## 0.1.9
 
 - 修复 Hook 位点参数类型匹配永远失败的问题：`Class.toString()` 得到 `"class java.lang.String"`，与 `hookSignatures` 里的 `"java.lang.String"` 永不相等（手动位点同样受影响）。

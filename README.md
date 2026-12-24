@@ -35,6 +35,7 @@
   - [新卡自动套肤](#新卡自动套肤)
   - [设计编辑器：照片、参数、预览、双槽位与配方](#设计编辑器照片参数预览双槽位与配方)
   - [模板库与自定义双色渐变](#模板库与自定义双色渐变)
+  - [在线卡面素材库（Cardentify / CardArt）](#在线卡面素材库cardentify--cardart)
   - [图层样式、贴纸、照片编辑与局部打码](#图层样式贴纸照片编辑与局部打码)
   - [深色自动换肤与定时 / 每日轮换](#深色自动换肤与定时--每日轮换)
   - [充电 / 低电量场景规则](#充电--低电量场景规则)
@@ -174,7 +175,7 @@ flowchart TB
 - **热路径缓存**：`resolve()` 按 `config.json` 的修改时间与大小缓存配置快照，仅在文件变化时重读；同一 URL 的重复观察按 10 分钟冷却合并写入 `seen.json`，文件超过 600 行时压缩为最近 300 条；
 - **上下文**：`contextOf()` 优先使用位点自带的 `context` 字段；留空时按声明类名关键字判定——含 `quick` / `tap` 记为 `tap`，含 `cache` 记为 `cache`，其余为 `list`；`tap` 上下文优先使用 `tapDesignId`，未配置时回退 `listDesignId`；
 - **全局模式优先于单卡映射**：隐私素卡在查 `cards` 之前生效，因此已识别和未识别的卡片都会被统一覆盖；
-- **新卡自动套肤**：未命中映射且 `autoSkinNewCards` 开启时，非 `auto` 上下文的位点回退到内置 `builtin_*` 设计（默认 `violet`），不依赖 App 常驻；
+- **新卡自动套肤**：未命中映射且 `autoSkinNewCards` 开启时，非 `auto` 上下文的位点回退到内置 `builtin_*` 设计（默认 `gradient`），不依赖 App 常驻；
 - **任何一步不满足都返回 `null`**，调用原方法，系统保持原行为。
 
 ### Hook 位点矩阵
@@ -205,7 +206,7 @@ flowchart TB
 | 遮罩 | 传入 `original` 时以 `DST_IN` 应用原卡 alpha mask，保留圆角与透明区（合成器已支持，App 编译路径在 M1 传入原卡位图） |
 | 输出 | 默认 `1032 × 812`；传入原图时为原图 2× 尺寸；PNG 无损写入 `artworks/` |
 
-内置设计 6 套：`violet`、`midnight`、`aurora`、`ocean`、`holo`、`pearl`，由 `DesignCatalog` 以线性渐变程序化渲染，不依赖外部素材。
+内置设计 10 套：`gradient`、`stripe`、`dots`、`grid`、`wave`、`diagonal`、`mesh`、`carbon`、`noise`、`prism`，由 `DesignCatalog` 程序化渲染，不依赖外部素材（已移除原 Zeta 风格的 6 套内置渐变）。
 
 ### 四文件跨进程桥
 
@@ -239,7 +240,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 | 页面 | 内容 |
 |---|---|
 | **状态** | 标题与「重新检测」；`AuroraBackground` 极光结论卡（`StatusTag` + 结论 + 最近一次 `status.message`，Wallet 更新且位点失效时顶部告警）；2×2 指标瓦片（ROOT / 挂载点 / 已套卡面 / 已识别 URL）；「检查项」`GroupCard`（Root 权限 / LSPosed 注入 / 卡面入口 / 替换命中次数与最近 URL / Wallet 版本）；「命中趋势」迷你折线图；「推荐位点」`GroupCard`；「反馈」`GroupCard`（记录 / 分享 / 复制诊断报告、配置 Hook 位点、最近状态更新、重启 Wallet、清空已识别 URL、一键修复） |
-| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计（先选模板与槽位）、一键隐私素卡；已识别卡片区含**搜索框**（URL / 摘要 / 上下文 / 标签）、**状态筛选**（全部 / 已换肤 / 原图）与**标签筛选行**；卡片列表（类型标签、`sha256` 前 12 位、`context`、`#标签`、已隐藏 / 轮换标记、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 回退 / 还原」）；`StyleBottomSheet` 含推荐模板、单卡隐藏开关、槽位选择、16 套模板网格、自定义设计入口、标签与多设计轮换 |
+| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计（先选模板与槽位）、一键隐私素卡；已识别卡片区含**搜索框**（URL / 摘要 / 上下文 / 标签）、**状态筛选**（全部 / 已换肤 / 原图）与**标签筛选行**；卡片列表（类型标签、`sha256` 前 12 位、`context`、`#标签`、已隐藏 / 轮换标记、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 回退 / 还原」）；`StyleBottomSheet` 含推荐模板、单卡隐藏开关、槽位选择、10 套模板网格、素材库入口、自定义设计入口、标签与多设计轮换 |
 | **时间线** | 「清空本地时间线」；最近事件列表（标题、`TimelineKind` 标签、详情、时间），记录换肤、还原、备份与状态变更，最多保留 200 条 |
 | **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、Hook 位点（卡面入口位点 M0 探针、自动探测图片加载入口实验开关）、自动化（隐私素卡 / 新卡自动套肤 / 自愈巡检 / 自动本地备份）、场景规则（深色自动换肤 / 每天定时 / 周末定时 / 每日轮换 / 充电中换肤 / 低电量换肤）、隐私与安全（应用锁 / 防截屏 / 隐私素卡颜色）、数据（设计管理 / 导出备份文件 / 导入备份文件 / 配置快照到时间线 / 单次写入缓存 OneShot / 立即自愈巡检 / 还原全部原图并卸载） |
 
@@ -261,7 +262,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 ### 批量套用与还原
 
-- **批量套用内置设计**：对 `seen.json` 去重后的全部卡片逐张执行 `apply()`，当前使用默认设计 `violet`；
+- **批量套用内置设计**：先在面板选择槽位与模板，再对 `seen.json` 去重后的全部卡片逐张执行 `apply()`；
 - **单卡还原**：「卡片」列表中「还原」会移除该卡的 `cards` 映射并重启 Wallet；
 - **还原全部原图**：「设置 → 数据」清空全部 `cards` 映射并把 `globalMode` 复位为 `normal`，设计定义保留以便重新启用。
 
@@ -269,7 +270,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 ### 新卡自动套肤
 
-「设置 → 自动化 → 新卡自动套肤」开启后，`ArtworkResponder` 在未命中 `cards` 映射且上下文不是 `auto` 时，回退到 `config.designs` 中第一个 `builtin_*` 设计（默认 `builtin_violet`）；开启时若不存在内置设计，协调器会自动创建并发布 `builtin_violet` 的卡面图片。整个回退发生在 Hook 进程内，**不依赖 App 常驻或后台任务**。
+「设置 → 自动化 → 新卡自动套肤」开启后，`ArtworkResponder` 在未命中 `cards` 映射且上下文不是 `auto` 时，回退到 `config.designs` 中第一个 `builtin_*` 设计（默认 `builtin_gradient`）；开启时若不存在内置设计，协调器会自动创建并发布 `builtin_gradient` 的卡面图片。整个回退发生在 Hook 进程内，**不依赖 App 常驻或后台任务**。
 
 > 该回退刻意跳过 `auto` 上下文：实验性的 Glide / Coil 自动位点会看到 Wallet 内所有图片，若不排除会把非卡面图片也替换掉。
 
@@ -280,7 +281,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 | 能力 | 说明 |
 |---|---|
 | **照片导入** | `ActivityResultContracts.GetContent` 选图，复制到 App 私有目录 `files/designs/src_*.img`，写 `DesignSpec.sourcePath`；合成器按 Lanczos3 缩放到卡面尺寸 |
-| **模板切换** | 6 套内置渐变模板随时切回，与照片互斥 |
+| **模板切换** | 10 套内置模板随时切回，与照片互斥 |
 | **参数调节** | 亮度（0.5–1.5）、阴影（0–0.6）、显示卡名与卡名文字（最多 24 字）写入 `DesignSpec`，合成器直接消费 |
 | **实时预览** | 每次参数变化在 `Dispatchers.IO` 调用 `ArtworkComposer.composeCard(spec, cardKey)` 生成缩略图，确认后再保存 |
 | **双槽位** | 套用目标为 `list` / `tap` / `both`，分别写 `listDesignId` / `tapDesignId` |
@@ -289,13 +290,29 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 ### 模板库与自定义双色渐变
 
-`DesignCatalog` 提供 16 套程序化底图，编辑器与卡片页按网格选择：
+`DesignCatalog` 提供 10 套程序化底图（全部为本项目自有实现，不包含 ZetaCard 的内置素材），编辑器与卡片页按网格选择：
 
 | 类别 | 模板 |
 |---|---|
-| 经典渐变 | `violet` 紫罗兰、`midnight` 午夜、`aurora` 极光、`ocean` 海洋、`holo` 霓虹、`pearl` 珍珠 |
-| 程序化图案 | `stripe` 条纹、`dots` 圆点、`grid` 网格、`wave` 波浪、`diagonal` 斜切、`mesh` 弥散、`carbon` 碳纤、`noise` 颗粒、`prism` 棱镜 |
-| 自定义 | `gradient` 双色渐变：编辑器用两个 `StyleColorPicker` 选起止色，角度滑杆 0–360°，写入 `DesignSpec.gradientStart` / `gradientEnd` / `gradientAngle`，合成时由 `DesignCatalog.renderGradient()` 绘制 |
+| 自定义渐变 | `gradient` 双色渐变：编辑器用两个 `StyleColorPicker` 选起止色，角度滑杆 0–360°，写入 `DesignSpec.gradientStart` / `gradientEnd` / `gradientAngle`，合成时由 `DesignCatalog.renderGradient()` 绘制 |
+| 质感渐变 | `mesh` 弥散、`prism` 棱镜、`carbon` 碳纤、`noise` 颗粒 |
+| 程序化图案 | `stripe` 条纹、`dots` 圆点、`grid` 网格、`wave` 波浪、`diagonal` 斜切 |
+
+真实银行卡卡面可通过「素材库」在线获取（见下节）或自行导入照片；编辑器内「素材库」按钮与卡片面板「从素材库选图」入口共用同一套素材库面板。
+
+### 在线卡面素材库（Cardentify / CardArt）
+
+两个数据源都只需要系统 `INTERNET` 权限（已在清单中声明），不引入第三方 SDK：
+
+| 数据源 | 接口 | 说明 |
+|---|---|---|
+| **Cardentify** | `GET https://cards.no2.ac/api/cards` | 约 934 张卡的完整 JSON 索引，本地缓存 24 小时（`cacheDir/library/cardentify.json`，可手动刷新）；按名称 / 发卡行 / 品牌 / 卡种 / 国家 / BIN 本地过滤；图片优先选非低清且来源为 Apple Pay 的版本（1536×969 PNG） |
+| **CardArt** | `GET https://cardart.cc/api/search?q=` | 关键词在线搜索；缩略图用返回的 `w640.webp`，下载按 `w1536.webp` → `w1024` → `w640` → `/c/<id>/download` PNG 顺序回退 |
+
+- 选中「使用」时只下载**单张**图片到 `files/library/<来源>_<id>.img`，随后自动进入设计编辑器（底图即该卡面，可继续调亮度 / 阴影 / 打码 / 保留原卡徽标等）；
+- 列表缩略图按内存 LRU（上限 64 张）缓存，解码时按 360px 宽度降采样，避免整张卡面进内存；
+- 失败静默降级：Cardentify 拉取失败时若有陈旧缓存继续使用；CardArt 搜索失败只提示错误，不影响本地模板与已有设计；
+- 面板固定展示来源与版权提示：两站素材仅供个人学习交流使用、严禁商用，卡面版权归发卡行或上传者。
 
 ### 图层样式、贴纸、照片编辑与局部打码
 
@@ -314,10 +331,10 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 | 规则 | 触发条件 | 默认参数 | 设置入口 |
 |---|---|---|---|
-| **深色自动换肤** | 系统夜间模式（`Resources.getSystem().configuration.uiMode`） | 主题 `builtin_midnight` | 设置 → 场景规则 → 深色自动换肤 |
-| **定时换肤** | 本地时间落在 `windows` 任一窗口内（`"start-end"` 分钟数，支持跨午夜） | `1320-420`（22:00–07:00），每天 | 设置 → 场景规则 → 定时换肤（每天 22:00–07:00） |
+| **深色自动换肤** | 系统夜间模式（`Resources.getSystem().configuration.uiMode`） | 主题 `builtin_carbon`（碳纤） | 设置 → 场景规则 → 深色自动换肤 |
+| **定时换肤** | 本地时间落在 `windows` 任一窗口内（`"start-end"` 分钟数，支持跨午夜） | `1320-420`（22:00–07:00），主题 `builtin_carbon` | 设置 → 场景规则 → 定时换肤（每天 22:00–07:00） |
 | **周末定时换肤** | 同上，但 `daysMask` 仅周六/周日（`0b1100000`） | 周六日 22:00–07:00 | 设置 → 场景规则 → 周末定时换肤 |
-| **每日轮换** | 按 `LocalDate.now().toEpochDay() % themes.size` 选设计 | 6 套经典内置设计 `builtin_violet` … `builtin_pearl` | 设置 → 场景规则 → 每日轮换 |
+| **每日轮换** | 按 `LocalDate.now().toEpochDay() % themes.size` 选设计 | 10 套内置设计 `builtin_gradient` … `builtin_prism` | 设置 → 场景规则 → 每日轮换 |
 
 - `daysMask` 以周一为 bit0、周日为 bit6，共 7 位；跨午夜的窗口按**起始日**判定星期（凌晨 01:00 属于前一天开启的窗口）；
 - 规则按 `rules` 顺序求值，第一条命中且卡面图片存在的生效；
@@ -327,19 +344,19 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 | 规则 | 触发条件 | 主题 | 实现 |
 |---|---|---|---|
-| **充电中换肤** | `/sys/class/power_supply/battery/status` 为 `Charging` / `Full` | `builtin_aurora` | `responder.isCharging()`，读不到按未充电处理 |
-| **低电量换肤** | `/sys/class/power_supply/battery/capacity` < 20 | `builtin_midnight` | `responder.batteryLevel()`，读不到返回 -1 不触发 |
+| **充电中换肤** | `/sys/class/power_supply/battery/status` 为 `Charging` / `Full` | `builtin_prism`（棱镜） | `responder.isCharging()`，读不到按未充电处理 |
+| **低电量换肤** | `/sys/class/power_supply/battery/capacity` < 20 | `builtin_carbon`（碳纤） | `responder.batteryLevel()`，读不到返回 -1 不触发 |
 
 两条规则都在 Wallet 进程内直接读取 sysfs 文本（无需权限），在设置 → 场景规则中开关，开启时自动创建并发布对应主题图片。
 
 ### 单卡隐藏与每卡多设计轮换
 
 - **单卡隐藏**：`CardDesign.hidden = true` 时，`resolve()` 在查表命中该卡后直接返回 `artworks/__privacy.png`，其余卡片不受影响；`coordinator.setCardHidden()` 写入配置，卡片面板提供开关，列表摘要显示「已隐藏」；
-- **每卡多设计轮换**：`CardDesign.rotateDesignIds` 保存该卡参与轮换的设计 id 列表；`resolve()` 优先于 `listDesignId` / `tapDesignId`，按 `LocalDate.now().toEpochDay() % size` 取当天设计；卡片面板可多选 6 套经典模板并保存轮换，协调器负责创建并发布对应内置设计图片。
+- **每卡多设计轮换**：`CardDesign.rotateDesignIds` 保存该卡参与轮换的设计 id 列表；`resolve()` 优先于 `listDesignId` / `tapDesignId`，按 `LocalDate.now().toEpochDay() % size` 取当天设计；卡片面板可多选全部 10 套内置模板并保存轮换，协调器负责创建并发布对应内置设计图片。
 
 ### 卡类型识别与推荐模板
 
-`ArtworkKeys.kindOf(url)` 按 URL 关键字识别 `TRANSIT`（transit / ipass / octopus）、`PASS`（ticket / boarding / event）与 `PAYMENT`；卡片列表摘要显示 `[公交]` / `[票券]` / `[支付]` 类型标签，卡片面板顶部给出推荐模板按钮（公交 → `ocean`，票券 → `holo`，其他 → `violet`），一键套用。
+`ArtworkKeys.kindOf(url)` 按 URL 关键字识别 `TRANSIT`（transit / ipass / octopus）、`PASS`（ticket / boarding / event）与 `PAYMENT`；卡片列表摘要显示 `[公交]` / `[票券]` / `[支付]` 类型标签，卡片面板顶部给出推荐模板按钮（公交 → `mesh`，票券 → `prism`，其他 → `gradient`），一键套用。
 
 ### 相似卡防混淆
 
@@ -406,7 +423,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 - **版本历史与回退**：每次 `apply()` 把之前的槽位映射编码为 `"listId|tapId"` 追加到 `CardDesign.history`（最多 5 条）；卡片行出现「回退」按钮，调用 `coordinator.rollback()` 恢复上一版映射并重启 Wallet；
 - **卡片标签**：卡片底部面板可给映射卡片设置标签（最多 16 字，写入 `CardDesign.tag`），列表摘要显示 `#标签`，搜索框同时匹配标签；
-- **批量套用升级**：点击「批量套用内置设计」先弹出面板选择槽位（列表 / 刷卡 / 两者）与 13 套模板之一，确认后对全部已识别卡片执行 `apply()`；
+- **批量套用升级**：点击「批量套用内置设计」先弹出面板选择槽位（列表 / 刷卡 / 两者）与 10 套模板之一，确认后对全部已识别卡片执行 `apply()`；
 - **自动本地备份**：`StateStore.writeBackup()` 通过 MediaStore 把 `config.json` 写入 `Download/WalletCanvas/backups/walletcanvas-backup-<ts>.json`，保留最近 10 份；默认开启，可在设置 → 自动化关闭。`apply()` 与 `importConfig()` 成功后触发。
 
 ### 设计管理页与设计包
@@ -627,7 +644,7 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 | Root | 必需（常驻 / 临时） | 不需要 | App 侧需要（写桥文件、重启 Wallet）；Hook 进程本身不需要 |
 | 卡面来源 | 预写缓存文件 | 渲染替换 | `https://…` → `file://…/artworks/<hash>.png` |
 | 位点适配 | 固定缓存路径 | 自适应发现 | **配置驱动 + 可选 Glide / Coil 自动探测（实验）** |
-| 内置设计 | — | 6 套 + 照片编辑器 | **6 套模板 + 照片导入 + 亮度/阴影/卡名/色标 + 实时预览** |
+| 内置设计 | — | 6 套 + 照片编辑器 | **10 套自有模板 + 在线素材库（Cardentify / CardArt）+ 照片导入 + 亮度/阴影/卡名/色标 + 实时预览** |
 | 列表 / 刷卡双卡面 | — | — | **✓（列表 / 刷卡 / 两者槽位 + 位点 `context`）** |
 | 新卡自动套肤 | — | — | **✓（Hook 侧内置设计回退）** |
 | 一键隐私素卡 | — | — | **✓（应用内 + 快捷设置磁贴）** |
@@ -639,7 +656,7 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 | 原卡保留换肤 | 保留圆角 / 透明区 | — | **✓（下载原图：圆角遮罩 + 徽标保留）** |
 | 多图层 / 主色 / 定时轮换 | — | 照片编辑器 | **✓（文字 / 色块 / 圆点图层、照片主色叠加、深色 / 定时 / 每日轮换）** |
 | 文件级备份 / OneShot | — | ZIP 备份 | **✓（JSON 文件导入导出、OneShot 界面）** |
-| 模板与图案 | — | 6 套 | **13 套（含条纹 / 圆点 / 网格 / 波浪 / 斜切 / 弥散 / 自定义双色渐变）** |
+| 模板与图案 | — | 6 套 | **10 套（弥散 / 棱镜 / 碳纤 / 颗粒 / 条纹 / 圆点 / 网格 / 波浪 / 斜切 / 自定义双色渐变）** |
 | 图层样式与打码 | — | — | **✓（粗体 / 阴影 / 对齐、局部马赛克）** |
 | 版本回退 / 标签 / 自动备份 | — | — | **✓（最近 5 版回退、卡片标签、本地自动备份 10 份）** |
 | 快捷方式 / 小组件 / 深链 | — | — | **✓（长按快捷方式、桌面小组件、`walletcanvas://recipe`）** |
@@ -648,7 +665,7 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 | 照片编辑 / 撤销重做 / 字体 / 光泽描边 | — | 照片编辑器 | **✓（旋转翻转裁剪、20 步撤销、4 字体、光泽与描边）** |
 | 设计管理 / 设计包 / 命中趋势 | — | — | **✓（引用统计、重命名删除、设计包导入导出、Canvas 折线图）** |
 | 图片贴纸 / 图层旋转 | — | — | **✓（SAF 导入贴纸，全部图层支持 0–360° 旋转）** |
-| 模板数量 | — | 6 套 | **16 套（新增碳纤 / 颗粒 / 棱镜）** |
+| 模板数量 | — | 6 套 | **10 套自有模板，另可在线检索 Cardentify / CardArt 卡面** |
 | 应用锁 / 防截屏 | — | — | **✓（设备凭证验证、FLAG_SECURE）** |
 | 隐私素卡自定义颜色 | — | — | **✓（5 个预设色，重新生成隐私卡面）** |
 | 首次引导 / 一键修复 | — | — | **✓（三步引导、巡检 + 清空 URL + 重启）** |
@@ -667,7 +684,8 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 - [x] **0.1.3**：智能位点推荐（自动位点调用栈反推）、原卡保留换肤（下载原图 + 圆角遮罩 + 徽标保留）、多图层（文字 / 色块 / 圆点）、照片主色叠加、定时与每日轮换规则、卡片搜索筛选、诊断报告分享、文件级备份导入导出、OneShot 界面入口
 - [x] **0.1.4**：模板库扩到 13 套并支持自定义双色渐变、文字样式（粗体 / 阴影 / 对齐）、原图对比预览、局部打码、周末定时与多窗口规则、版本历史回退、卡片标签、批量套用选模板、自动本地备份、App 快捷方式、桌面小组件、深链分享配方、状态页重启 Wallet / 清空已识别 URL
 - [x] **0.1.5**：单卡隐藏、每卡多设计轮换、充电中 / 低电量规则、卡类型识别与推荐模板、照片旋转翻转与居中裁剪、编辑器 20 步撤销重做、文字字体、光泽与描边、主色一键渐变、设计管理页与设计包导入导出、模板收藏与最近使用、命中趋势折线图
-- [x] **0.1.6**：图片贴纸图层与全部图层旋转、徽标保留比例滑块、碳纤 / 颗粒 / 棱镜三套新模板（共 16 套）、应用锁与防截屏、隐私素卡自定义颜色、首次引导、状态页一键修复与复制诊断报告、卡片标签筛选
+- [x] **0.1.6**：图片贴纸图层与全部图层旋转、徽标保留比例滑块、碳纤 / 颗粒 / 棱镜三套新模板、应用锁与防截屏、隐私素卡自定义颜色、首次引导、状态页一键修复与复制诊断报告、卡片标签筛选
+- [x] **0.2.0**：移除 ZetaCard 风格的 6 套内置素材（保留 10 套自有程序化模板）；新增在线卡面素材库（Cardentify 全量索引 + CardArt 搜索，单张按需下载并导入设计编辑器）
 - [ ] **M1**：基于 DexKit 的离线位点候选扫描（不依赖自动位点先命中）；原卡徽标区域手动框选；贴纸内置素材库
 - [ ] **M2**：中英双语界面（文案抽取到 `strings.xml` + `values-en`）
 - [ ] **M3**：差异化能力（F1–F9 / U1–U6）：品牌基因保留换肤增强、场景化自动换肤扩展、相似卡防混淆增强
