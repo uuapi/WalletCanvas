@@ -1,0 +1,260 @@
+package com.uuapi.walletcanvas.core.state
+
+import com.uuapi.walletcanvas.core.model.BridgeConfig
+import com.uuapi.walletcanvas.core.model.CardDesign
+import com.uuapi.walletcanvas.core.model.DesignSpec
+import com.uuapi.walletcanvas.core.model.HookSignatureSpec
+import com.uuapi.walletcanvas.core.model.LayerSpec
+import com.uuapi.walletcanvas.core.model.SeenEntry
+import com.uuapi.walletcanvas.core.model.SkinRule
+import com.uuapi.walletcanvas.core.model.StatusInfo
+import com.uuapi.walletcanvas.core.root.RootShell
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Single implementation of the four-file cross-process bridge (config / seen / status / artworks).
+ *  Hook side uses LocalFs; app side uses RootFs. Neither side duplicates business logic. */
+class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BRIDGE_DIR) {
+    interface Fs {
+        fun exists(path: String): Boolean
+        fun readText(path: String): String?
+        fun writeText(path: String, content: String): Boolean
+        fun appendText(path: String, content: String): Boolean
+    }
+
+    class LocalFs : Fs {
+        override fun exists(path: String): Boolean = File(path).isFile
+        override fun readText(path: String): String? = runCatching { File(path).readText(Charsets.UTF_8) }.getOrNull()
+        override fun writeText(path: String, content: String): Boolean = runCatching {
+            val f = File(path)
+            f.parentFile?.mkdirs()
+            f.writeText(content, Charsets.UTF_8)
+            true
+        }.getOrDefault(false)
+        override fun appendText(path: String, content: String): Boolean = runCatching {
+            val f = File(path)
+            f.parentFile?.mkdirs()
+            f.appendText(content, Charsets.UTF_8)
+            true
+        }.getOrDefault(false)
+    }
+
+    class RootFs : Fs {
+        override fun exists(path: String): Boolean = RootShell.run("test -f '$path'").ok
+        override fun readText(path: String): String? {
+            val r = RootShell.run("cat '$path' 2>/dev/null")
+            return if (r.ok) r.stdout else null
+        }
+        override fun writeText(path: String, content: String): Boolean =
+            RootShell.writeTextBase64(path, content).ok
+        override fun appendText(path: String, content: String): Boolean {
+            val encoded = java.util.Base64.getEncoder().encodeToString(content.toByteArray(Charsets.UTF_8))
+            return RootShell.run("mkdir -p '${path.substringBeforeLast('/')}' && printf '%s' '$encoded' | base64 -d >> '$path'").ok
+        }
+    }
+
+    private fun path(name: String) = "$baseDir/$name"
+
+    fun readConfig(): BridgeConfig {
+        val raw = fs.readText(path("config.json")) ?: return BridgeConfig()
+        return runCatching { configFromJson(JSONObject(raw)) }.getOrDefault(BridgeConfig())
+    }
+
+    fun writeConfig(config: BridgeConfig): Boolean =
+        fs.writeText(path("config.json"), configToJson(config).toString(2))
+
+    fun writeStatus(status: StatusInfo): Boolean =
+        fs.writeText(path("status.json"), statusToJson(status).toString(2))
+
+    fun readStatus(): StatusInfo {
+        val raw = fs.readText(path("status.json")) ?: return StatusInfo()
+        return runCatching { statusFromJson(JSONObject(raw)) }.getOrDefault(StatusInfo())
+    }
+
+    fun appendSeen(entry: SeenEntry) {
+        val line = JSONObject().apply {
+            put("url", entry.url)
+            put("sha256", entry.sha256)
+            put("context", entry.context)
+            put("seenAt", entry.seenAt)
+        }.toString()
+        fs.appendText(path("seen.json"), line + "\n")
+    }
+
+    fun readSeen(limit: Int = 300): List<SeenEntry> {
+        val raw = fs.readText(path("seen.json")) ?: return emptyList()
+        return raw.lineSequence().mapNotNull { line ->
+            runCatching {
+                val o = JSONObject(line)
+                SeenEntry(
+                    url = o.optString("url"),
+                    sha256 = o.optString("sha256"),
+                    context = o.optString("context", "unknown"),
+                    seenAt = o.optLong("seenAt"),
+                )
+            }.getOrNull()
+        }.toList().takeLast(limit)
+    }
+
+    fun artworkFileUri(hash: String): String? {
+        val file = path("artworks/$hash.png")
+        return if (fs.exists(file)) "file://$file" else null
+    }
+
+    fun writeArtworkBase64(hash: String, base64: String): Boolean =
+        writeArtworkRaw("$hash.png", base64)
+
+    fun writeArtworkRaw(fileName: String, base64: String): Boolean =
+        fs.writeText(path("artworks/$fileName"), base64)
+
+    fun existsAbsolute(absolutePath: String): Boolean = fs.exists(absolutePath)
+
+    companion object {
+        fun configToJson(c: BridgeConfig): JSONObject = JSONObject().apply {
+            put("version", c.version)
+            put("globalMode", c.globalMode)
+            put("activeTheme", c.activeTheme)
+            put("autoSkinNewCards", c.autoSkinNewCards)
+            put("cards", JSONObject().apply {
+                c.cards.forEach { (k, v) -> put(k, JSONObject().apply {
+                    put("listDesignId", v.listDesignId)
+                    put("tapDesignId", v.tapDesignId)
+                    put("enabled", v.enabled)
+                    put("revision", v.revision)
+                }) }
+            })
+            put("designs", JSONObject().apply {
+                c.designs.forEach { (k, v) -> put(k, designToJson(v)) }
+            })
+            put("rules", JSONArray().apply {
+                c.rules.forEach { r -> put(JSONObject().apply {
+                    put("trigger", r.trigger); put("theme", r.theme); put("enabled", r.enabled)
+                }) }
+            })
+            put("hookSignatures", JSONArray().apply {
+                c.hookSignatures.forEach { s -> put(JSONObject().apply {
+                    put("className", s.className)
+                    put("methodName", s.methodName)
+                    put("parameterTypes", JSONArray(s.parameterTypes))
+                    put("urlArgIndex", s.urlArgIndex)
+                    put("replaceMode", s.replaceMode)
+                    put("enabled", s.enabled)
+                }) }
+            })
+        }
+
+        fun configFromJson(o: JSONObject): BridgeConfig {
+            val cards = mutableMapOf<String, CardDesign>()
+            o.optJSONObject("cards")?.let { obj ->
+                obj.keys().forEach { key ->
+                    val v = obj.getJSONObject(key)
+                    cards[key] = CardDesign(
+                        cardKey = key,
+                        listDesignId = v.optString("listDesignId").ifBlank { null },
+                        tapDesignId = v.optString("tapDesignId").ifBlank { null },
+                        enabled = v.optBoolean("enabled", true),
+                        revision = v.optLong("revision"),
+                    )
+                }
+            }
+            val designs = mutableMapOf<String, DesignSpec>()
+            o.optJSONObject("designs")?.let { obj ->
+                obj.keys().forEach { key -> designs[key] = designFromJson(obj.getJSONObject(key)) }
+            }
+            val rules = mutableListOf<SkinRule>()
+            o.optJSONArray("rules")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val v = arr.getJSONObject(i)
+                    rules += SkinRule(v.optString("trigger", "dark_mode"), v.optString("theme", "night"), v.optBoolean("enabled"))
+                }
+            }
+            val signatures = mutableListOf<HookSignatureSpec>()
+            o.optJSONArray("hookSignatures")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val v = arr.getJSONObject(i)
+                    val types = mutableListOf<String>()
+                    v.optJSONArray("parameterTypes")?.let { ta ->
+                        for (j in 0 until ta.length()) types += ta.getString(j)
+                    }
+                    signatures += HookSignatureSpec(
+                        className = v.optString("className"),
+                        methodName = v.optString("methodName"),
+                        parameterTypes = types,
+                        urlArgIndex = v.optInt("urlArgIndex"),
+                        replaceMode = v.optString("replaceMode", "arg"),
+                        enabled = v.optBoolean("enabled", true),
+                    )
+                }
+            }
+            return BridgeConfig(
+                version = o.optInt("version", 1),
+                globalMode = o.optString("globalMode", "normal"),
+                activeTheme = o.optString("activeTheme", "default"),
+                cards = cards,
+                designs = designs,
+                autoSkinNewCards = o.optBoolean("autoSkinNewCards"),
+                rules = rules,
+                hookSignatures = signatures,
+            )
+        }
+
+        private fun designToJson(d: DesignSpec): JSONObject = JSONObject().apply {
+            put("id", d.id); put("name", d.name); put("templateId", d.templateId)
+            put("sourcePath", d.sourcePath)
+            put("brightness", d.brightness); put("shade", d.shade)
+            put("showCardName", d.showCardName); put("cardName", d.cardName)
+            put("preserveOriginalBadge", d.preserveOriginalBadge)
+            put("updatedAt", d.updatedAt)
+            put("layers", JSONArray().apply {
+                d.layers.forEach { l -> put(JSONObject().apply {
+                    put("name", l.name); put("visible", l.visible); put("x", l.x)
+                    put("y", l.y); put("scale", l.scale); put("alpha", l.alpha)
+                }) }
+            })
+        }
+
+        private fun designFromJson(o: JSONObject): DesignSpec {
+            val layers = mutableListOf<LayerSpec>()
+            o.optJSONArray("layers")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val v = arr.getJSONObject(i)
+                    layers += LayerSpec(
+                        name = v.optString("name"),
+                        visible = v.optBoolean("visible", true),
+                        x = v.optDouble("x").toFloat(),
+                        y = v.optDouble("y").toFloat(),
+                        scale = v.optDouble("scale", 1.0).toFloat(),
+                        alpha = v.optDouble("alpha", 1.0).toFloat(),
+                    )
+                }
+            }
+            return DesignSpec(
+                id = o.optString("id"),
+                name = o.optString("name"),
+                templateId = o.optString("templateId", "custom"),
+                sourcePath = o.optString("sourcePath").ifBlank { null },
+                layers = layers,
+                brightness = o.optDouble("brightness", 1.0).toFloat(),
+                shade = o.optDouble("shade", 0.0).toFloat(),
+                showCardName = o.optBoolean("showCardName"),
+                cardName = o.optString("cardName"),
+                preserveOriginalBadge = o.optBoolean("preserveOriginalBadge"),
+                updatedAt = o.optLong("updatedAt"),
+            )
+        }
+
+        fun statusToJson(s: StatusInfo): JSONObject = JSONObject().apply {
+            put("state", s.state); put("walletVersion", s.walletVersion)
+            put("hookSites", s.hookSites); put("lastUpdate", s.lastUpdate); put("message", s.message)
+        }
+
+        fun statusFromJson(o: JSONObject): StatusInfo = StatusInfo(
+            state = o.optString("state", "idle"),
+            walletVersion = o.optString("walletVersion"),
+            hookSites = o.optInt("hookSites"),
+            lastUpdate = o.optLong("lastUpdate"),
+            message = o.optString("message"),
+        )
+    }
+}

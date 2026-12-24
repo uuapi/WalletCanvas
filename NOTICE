@@ -1,0 +1,34 @@
+WalletCanvas
+Copyright (C) 2026 uuapi
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+
+Third-party components
+----------------------
+- com.github.uuapi:apkuikit 0.12.1 — GPL-3.0
+  https://github.com/uuapi/apkuikit
+- io.github.libxposed:api / interface / service 102.0.0 — Apache-2.0
+  https://github.com/libxposed/api
+- androidx.compose.* / androidx.core:core-ktx — Apache-2.0
+  https://developer.android.com/jetpack
+- Kotlin / Gradle / Android Gradle Plugin — Apache-2.0
+- GitHub Action uuapi/apkautosign@v1 — MIT
+  https://github.com/uuapi/apkautosign
+
+Design and functional references
+--------------------------------
+- andyching168/gwallet-cardart — MIT
+  https://github.com/andyching168/gwallet-cardart
+- hxfuxyy/ZetaCard
+  https://github.com/hxfuxyy/ZetaCard
+
+Google Wallet is a trademark of Google LLC. This project is not affiliated
+with, endorsed by, or sponsored by Google.

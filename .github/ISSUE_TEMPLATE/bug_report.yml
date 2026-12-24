@@ -1,0 +1,41 @@
+name: 问题反馈
+description: 报告 Hook 未生效、卡面显示异常或崩溃
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请勿粘贴真实卡号、卡组织敏感信息或 `config.json` 中的签名 URL token。
+
+  - type: input
+    id: wallet-version
+    attributes:
+      label: Google Wallet 版本
+      placeholder: "例如 26.48.xxxx"
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: 环境（LSPosed 版本 / Android 版本 / 设备）
+      placeholder: "LSPosed 1.10.x · Android 16 · OnePlus"
+    validations:
+      required: true
+
+  - type: textarea
+    id: status
+    attributes:
+      label: 状态页信息
+      description: 请提供「状态」页的 state / hookSites / message，以及脱敏后的诊断报告
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤与期望行为
+    validations:
+      required: true

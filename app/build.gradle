@@ -1,0 +1,96 @@
+apply plugin: 'com.android.application'
+// AGP 9 has built-in Kotlin support; do NOT apply 'org.jetbrains.kotlin.android'.
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+def keystorePropsFile = rootProject.file("keystore.properties")
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
+def versionCodeProp = project.findProperty('walletcanvasVersionCode') ?: System.getenv('WALLETCANVAS_VERSION_CODE')
+def versionNameProp = project.findProperty('walletcanvasVersionName') ?: System.getenv('WALLETCANVAS_VERSION_NAME')
+def resolvedVersionCode = versionCodeProp ? versionCodeProp.toString().trim().toInteger() : 1
+def resolvedVersionName = versionNameProp ? versionNameProp.toString().trim() : 'dev-local'
+
+android {
+    namespace = "com.uuapi.walletcanvas"
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    buildToolsVersion = "37.0.0"
+
+    defaultConfig {
+        // LSPosed module repository requires repository name == applicationId.
+        // Without an owned domain, io.github.<user> is the official prefix.
+        applicationId = "io.github.uuapi.walletcanvas"
+        minSdkVersion 31
+        targetSdkVersion 36
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (keystorePropsFile.exists()) {
+            exclusive {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (keystorePropsFile.exists()) signingConfig signingConfigs.exclusive
+        }
+        debug {
+            if (keystorePropsFile.exists()) signingConfig signingConfigs.exclusive
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        compose true
+        buildConfig true
+    }
+    kotlin {
+        compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
+    }
+    lint {
+        checkReleaseBuilds = false
+        disable 'OldTargetApi'
+    }
+}
+
+dependencies {
+    // libxposed API 102 (compileOnly; provided by LSPosed / Vector at runtime)
+    compileOnly 'io.github.libxposed:api:102.0.0'
+    implementation 'io.github.libxposed:interface:102.0.0'
+    implementation 'io.github.libxposed:service:102.0.0'
+
+    def composeBom = platform('androidx.compose:compose-bom:2026.09.00')
+    implementation composeBom
+    implementation 'androidx.compose.material3:material3:1.5.0'
+    implementation 'androidx.activity:activity-compose:1.13.0'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.10.0'
+    implementation 'androidx.core:core-ktx:1.19.1'
+
+    // uuapi/ApkUiKit: COUI / MIUIX / Mochi / Material 3 four skins, palette engine, controls
+    implementation 'com.github.uuapi:apkuikit:0.12.1'
+
+    testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation composeBom
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
+    debugImplementation composeBom
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
+}

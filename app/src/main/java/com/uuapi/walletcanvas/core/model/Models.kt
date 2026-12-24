@@ -1,0 +1,111 @@
+package com.uuapi.walletcanvas.core.model
+
+/** Stable identity of a card, derived from its artwork URL and historical aliases. */
+data class CardKey(
+    val urlSha256: String,
+    val canonicalUrl: String = "",
+    val displayName: String? = null,
+    val kind: CardKind = CardKind.UNKNOWN,
+)
+
+enum class CardKind { PAYMENT, TRANSIT, PASS, UNKNOWN }
+
+data class CardInfo(
+    val key: CardKey,
+    val artUrl: String,
+    val label: String,
+    val kind: CardKind = CardKind.UNKNOWN,
+    val lastSeenAt: Long = 0L,
+    val appearanceCount: Int = 0,
+)
+
+data class LayerSpec(
+    val name: String = "",
+    val visible: Boolean = true,
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val scale: Float = 1f,
+    val alpha: Float = 1f,
+)
+
+/** All editable inputs; custom bitmap is referenced by file path, never baked into a previous output. */
+data class DesignSpec(
+    val id: String,
+    val name: String,
+    val templateId: String = "custom",
+    val sourcePath: String? = null,
+    val layers: List<LayerSpec> = emptyList(),
+    val brightness: Float = 1f,
+    val shade: Float = 0f,
+    val showCardName: Boolean = false,
+    val cardName: String = "",
+    val preserveOriginalBadge: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis(),
+)
+
+data class CardDesign(
+    val cardKey: String,
+    val listDesignId: String? = null,
+    val tapDesignId: String? = null,
+    val enabled: Boolean = true,
+    val revision: Long = 0L,
+)
+
+data class BridgeConfig(
+    val version: Int = 1,
+    val globalMode: String = "normal", // normal | privacy | demo
+    val activeTheme: String = "default",
+    val cards: Map<String, CardDesign> = emptyMap(),
+    val designs: Map<String, DesignSpec> = emptyMap(),
+    val autoSkinNewCards: Boolean = false,
+    val rules: List<SkinRule> = emptyList(),
+    val hookSignatures: List<HookSignatureSpec> = emptyList(),
+)
+
+data class SkinRule(
+    val trigger: String = "dark_mode",
+    val theme: String = "night",
+    val enabled: Boolean = false,
+)
+
+/** M0-configurable hook site; real obfuscated signatures are filled by on-device probing. */
+data class HookSignatureSpec(
+    val className: String,
+    val methodName: String,
+    val parameterTypes: List<String> = emptyList(),
+    val urlArgIndex: Int = 0,
+    val replaceMode: String = "arg", // arg | result
+    val enabled: Boolean = true,
+)
+
+data class StatusInfo(
+    val state: String = "idle", // idle | loading | active | failed
+    val walletVersion: String = "",
+    val hookSites: Int = 0,
+    val lastUpdate: Long = 0L,
+    val message: String = "",
+)
+
+data class SeenEntry(
+    val url: String,
+    val sha256: String,
+    val context: String = "unknown",
+    val seenAt: Long = System.currentTimeMillis(),
+) {
+    val label: String get() = url.substringAfterLast('/').substringBefore('?').take(36).ifBlank { sha256.take(12) }
+}
+
+enum class TimelineKind { APPLY, RESTORE, DETECT, STATUS, BACKUP, HOOK }
+
+data class TimelineEvent(
+    val id: Long = System.currentTimeMillis(),
+    val kind: TimelineKind,
+    val title: String,
+    val detail: String = "",
+)
+
+data class ApplyResult(
+    val ok: Boolean,
+    val message: String,
+    val revision: Long = 0L,
+)

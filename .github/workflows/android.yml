@@ -1,0 +1,137 @@
+name: Android CI
+
+on:
+  push:
+    branches: ["master"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE", "NOTICE"]
+  pull_request:
+    branches: ["master"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Install Android SDK 37.2 and build-tools 37
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER" || SDKMANAGER="$(command -v sdkmanager)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --channel=3 "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
+
+      - name: Resolve version
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=$(tr -d ' \r\n' < VERSION)
+          if ! printf '%s' "$BASE" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::VERSION must be a semantic version like 0.1.0, got: $BASE"
+            exit 1
+          fi
+          LAST_TAG=$(git tag --list '[0-9]*-*' | grep -E '^[0-9]+-[0-9]+\.[0-9]+\.[0-9]+$' | sort -t- -k1,1n | tail -n1 || true)
+          if [ -z "$LAST_TAG" ]; then
+            CODE=1
+            NAME="$BASE"
+          else
+            CODE=$(( ${LAST_TAG%%-*} + 1 ))
+            LAST_VERSION="${LAST_TAG#*-}"
+            IFS=. read -r MAJOR MINOR PATCH <<< "$LAST_VERSION"
+            NEWEST=$(printf '%s\n%s\n' "$LAST_VERSION" "$BASE" | sort -V | tail -n1)
+            if [ "$NEWEST" = "$BASE" ] && [ "$BASE" != "$LAST_VERSION" ]; then
+              NAME="$BASE"
+            else
+              NAME="${MAJOR}.${MINOR}.$((PATCH + 1))"
+            fi
+          fi
+          echo "VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: Tests and lint
+        run: ./gradlew testDebugUnitTest lintDebug -PwalletcanvasVersionCode=${{ env.VERSION_CODE }} -PwalletcanvasVersionName=${{ env.VERSION_NAME }}
+
+      - name: Build release APK
+        run: ./gradlew assembleRelease -PwalletcanvasVersionCode=${{ env.VERSION_CODE }} -PwalletcanvasVersionName=${{ env.VERSION_NAME }}
+
+      - name: Verify the release APK kept the Xposed entry
+        shell: bash
+        run: |
+          set -u
+          APK=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$APK" || { echo "::error::找不到 $APK"; exit 1; }
+          unzip -l "$APK" > /tmp/apk-entries.txt
+          for f in META-INF/xposed/java_init.list META-INF/xposed/module.prop META-INF/xposed/scope.list; do
+            grep -q "$f" /tmp/apk-entries.txt || { echo "::error::APK 缺少 $f"; exit 1; }
+          done
+          unzip -p "$APK" 'classes*.dex' > /tmp/apk-dex.bin
+          grep -a -q 'com/uuapi/walletcanvas/XposedMain' /tmp/apk-dex.bin \
+            || { echo "::error::R8 去掉了 XposedMain，装上不会有任何 hook"; exit 1; }
+          echo "Xposed 入口与静态作用域清单完整（$(wc -c < /tmp/apk-dex.bin) 字节 dex）"
+
+      - name: Sign APK with personal key
+        id: sign
+        uses: uuapi/apkautosign@v1
+        with:
+          apk-path: app/build/outputs/apk/release/app-release-unsigned.apk
+          keystore-base64: ${{ secrets.AUTOSIGN_KEYSTORE_BASE64 }}
+          keystore-password: ${{ secrets.AUTOSIGN_KEYSTORE_PASSWORD }}
+          key-alias: ${{ secrets.AUTOSIGN_KEY_ALIAS }}
+          key-password: ${{ secrets.AUTOSIGN_KEY_PASSWORD }}
+          expected-cert-sha256: ${{ vars.SIGNING_CERT_SHA256 }}
+          build-tools-version: '37.0.0'
+          output-dir: app/build/outputs/apk/release/signed
+
+      - name: Rename APK and record certificate
+        shell: bash
+        run: |
+          SRC="${{ steps.sign.outputs.signed-dir }}/app-release-unsigned.apk"
+          DST="app/build/outputs/apk/release/walletcanvas-${{ env.VERSION_NAME }}.apk"
+          test -f "$SRC" || { echo "::error::签名产物不存在: $SRC"; exit 1; }
+          mv "$SRC" "$DST"
+          {
+            echo "signing certificate SHA-256: ${{ steps.sign.outputs.cert-sha256 }}"
+            echo "signed with: uuapi/apkautosign@v1 (personal keystore from repository secrets)"
+          } > SIGNING_INFO.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            app/build/outputs/apk/release/walletcanvas-${{ env.VERSION_NAME }}.apk
+            app/build/outputs/mapping/release/mapping.txt
+            SIGNING_INFO.txt
+
+      - name: Publish release
+        if: github.event_name == 'push' && steps.sign.outcome == 'success'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "WalletCanvas ${{ env.VERSION_NAME }}"
+          tag_name: ${{ env.VERSION_CODE }}-${{ env.VERSION_NAME }}
+          body_path: SIGNING_INFO.txt
+          generate_release_notes: true
+          files: app/build/outputs/apk/release/walletcanvas-${{ env.VERSION_NAME }}.apk
