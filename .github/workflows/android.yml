@@ -127,7 +127,7 @@ jobs:
             SIGNING_INFO.txt
 
       - name: Publish release
-        if: github.event_name == 'push' && steps.sign.outcome == 'success'
+        if: steps.sign.outcome == 'success'
         uses: softprops/action-gh-release@v2
         with:
           name: "WalletCanvas ${{ env.VERSION_NAME }}"
