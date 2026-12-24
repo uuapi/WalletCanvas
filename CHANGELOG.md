@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.11
+
+- 素材库 UI 重构为 ApkUiKit 组件：`SegmentedTabs` 切换来源、`StyleSearchField` 搜索、`StyleFilterChipRow` 按银行卡组织 / 卡种筛选、`ApkUiNotice` 版权提示、`ApkUiAdaptiveGrid` 双列卡片网格、`SkeletonBlock` 占位、`ApkUiErrorBlock` 重试、`EmptyState`（使用 ApkUiKit 内置 `ic_apkuikit_empty`）与 `ApkUiLoadMoreFooter` 分页。
+- 素材卡片：16:10 缩略图 + 来源 `Pill` 角标 + 标题 / 发卡行 · 卡组织 · 卡种 · 国家 / BIN，点击即下载并进入编辑（下载中显示进度遮罩）。
+- 卡片页同步改用 ApkUiKit 组件：`StyleSearchField` 搜索、`SegmentedTabs` 状态筛选（全部 / 已换肤 / 原图）与槽位选择（列表 / 刷卡 / 两者）、`StyleChip` 标签筛选。
+- 新增素材库筛选状态：品牌（银联 / Visa / Mastercard / AMEX / JCB）与卡种（借记卡 / 信用卡 / 预付卡）单选，可与搜索叠加。
+
 ## 0.1.10
 
 - 新增在线卡面素材库：Cardentify（`GET https://cards.no2.ac/api/cards` 全量索引，本地缓存 24h，可按名称 / 发卡行 / 品牌 / 卡种 / 国家 / BIN 过滤）与 CardArt（`GET https://cardart.cc/api/search?q=` 搜索，`w1536.webp` 起逐级回退到原图 PNG）。

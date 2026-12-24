@@ -4,24 +4,25 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,9 +42,19 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.uuapi.apkuikit.ApkUiErrorBlock
 import com.uuapi.apkuikit.ApkUiKitText
+import com.uuapi.apkuikit.ApkUiLoadMoreFooter
+import com.uuapi.apkuikit.ApkUiNotice
 import com.uuapi.apkuikit.ApkUiTextRole
+import com.uuapi.apkuikit.EmptyState
+import com.uuapi.apkuikit.NoticeTone
+import com.uuapi.apkuikit.Pill
+import com.uuapi.apkuikit.SegmentedTabs
+import com.uuapi.apkuikit.SkeletonBlock
 import com.uuapi.apkuikit.StyleBottomSheet
+import com.uuapi.apkuikit.StyleFilterChipRow
+import com.uuapi.apkuikit.StyleSearchField
 import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.walletcanvas.core.library.CardLibrary
 import kotlinx.coroutines.Dispatchers
@@ -53,9 +64,26 @@ import java.io.File
 
 private const val PAGE_SIZE = 24
 
+/** Brand chip label -> value used by the Cardentify index. */
+private val BRAND_FILTERS = listOf(
+    "银联" to "UnionPay",
+    "Visa" to "VISA",
+    "Mastercard" to "Mastercard",
+    "AMEX" to "AMEX",
+    "JCB" to "JCB",
+)
+
+/** Card type chip label -> value used by the Cardentify index. */
+private val TYPE_FILTERS = listOf(
+    "借记卡" to "Debit",
+    "信用卡" to "Credit",
+    "预付卡" to "Prepaid",
+)
+
 /**
- * Online card-art library backed by Cardentify (full index) and CardArt (keyword search).
- * Images are downloaded one at a time on demand and only stored in the app's private dir.
+ * Online card-art library backed by Cardentify (full cached index + local filters) and CardArt
+ * (keyword search). Built from ApkUiKit components: segmented tabs, search field, filter chips,
+ * adaptive grid tiles, skeleton placeholders, empty / error blocks and a load-more footer.
  */
 @Composable
 fun LibraryScreen(
@@ -68,12 +96,15 @@ fun LibraryScreen(
     val cacheDir = remember { File(context.cacheDir, "library") }
     val filesDir = remember { File(context.filesDir, "library") }
 
-    var source by remember { mutableStateOf(CardLibrary.SOURCE_CARDENTIFY) }
+    var sourceIndex by remember { mutableIntStateOf(0) } // 0 = Cardentify, 1 = CardArt
     var query by remember { mutableStateOf("") }
     var index by remember { mutableStateOf<List<CardLibrary.LibraryItem>>(emptyList()) }
-    var results by remember { mutableStateOf<List<CardLibrary.LibraryItem>>(emptyList()) }
+    var artItems by remember { mutableStateOf<List<CardLibrary.LibraryItem>>(emptyList()) }
+    var selectedBrands by remember { mutableStateOf(emptySet<String>()) }
+    var selectedTypes by remember { mutableStateOf(emptySet<String>()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var searchedArt by remember { mutableStateOf(false) }
     var limit by remember { mutableIntStateOf(PAGE_SIZE) }
     var picking by remember { mutableStateOf<String?>(null) }
 
@@ -88,20 +119,12 @@ fun LibraryScreen(
                 error = "无法获取 Cardentify 列表，请检查网络后重试"
             } else {
                 index = items
-                results = CardLibrary.filterItems(items, query)
                 limit = PAGE_SIZE
             }
         }
     }
 
     LaunchedEffect(Unit) { loadCardentify(false) }
-
-    LaunchedEffect(query, source, index) {
-        if (source == CardLibrary.SOURCE_CARDENTIFY) {
-            results = CardLibrary.filterItems(index, query)
-            limit = PAGE_SIZE
-        }
-    }
 
     fun searchCardArt() {
         if (loading) return
@@ -111,7 +134,8 @@ fun LibraryScreen(
         scope.launch {
             val items = withContext(Dispatchers.IO) { CardLibrary.searchCardArt(q) }
             loading = false
-            results = items
+            artItems = items
+            searchedArt = true
             limit = PAGE_SIZE
             if (items.isEmpty()) error = "CardArt 没有匹配结果，或网络不可用"
         }
@@ -132,135 +156,234 @@ fun LibraryScreen(
         }
     }
 
-    StyleBottomSheet(title = "卡面素材库", onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-            ApkUiKitText(
-                "来源：Cardentify / CardArt，仅供个人学习交流使用，严禁商用；卡面版权归发卡行或上传者。",
-                role = ApkUiTextRole.Note,
+    // Cardentify: local filter by query + brand/type chips. CardArt already filtered server side.
+    val brandWanted = selectedBrands.mapNotNull { label -> BRAND_FILTERS.firstOrNull { it.first == label }?.second }.toSet()
+    val typeWanted = selectedTypes.mapNotNull { label -> TYPE_FILTERS.firstOrNull { it.first == label }?.second }.toSet()
+    val cardentifyItems = remember(index, query, selectedBrands, selectedTypes) {
+        CardLibrary.filterItems(index, query).filter { item ->
+            (brandWanted.isEmpty() || item.brand in brandWanted) &&
+                (typeWanted.isEmpty() || item.cardType in typeWanted)
+        }
+    }
+    val results = if (sourceIndex == 0) cardentifyItems else artItems
+    val visible = results.take(limit)
+    val isCardentify = sourceIndex == 0
+
+    LaunchedEffect(query, selectedBrands, selectedTypes, sourceIndex) { limit = PAGE_SIZE }
+
+    StyleBottomSheet(title = "卡面素材库", onDismissRequest = onDismiss, skipPartiallyExpanded = true) {
+        Column(Modifier.fillMaxWidth()) {
+            ApkUiNotice(
+                message = "素材仅供个人学习交流，严禁商用；卡面版权归发卡行或上传者。",
+                title = "来源与版权",
+                tone = NoticeTone.WARNING,
+            )
+            Spacer(Modifier.height(10.dp))
+            SegmentedTabs(
+                options = listOf("Cardentify 图库", "CardArt 搜索"),
+                selectedIndex = sourceIndex,
+                onSelect = { idx ->
+                    if (idx != sourceIndex) {
+                        sourceIndex = idx
+                        error = null
+                        limit = PAGE_SIZE
+                    }
+                },
+            )
+            Spacer(Modifier.height(10.dp))
+            StyleSearchField(
+                query = query,
+                onQueryChange = { query = it.take(40) },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = if (isCardentify) "搜索卡名 / 发卡行 / 品牌 / BIN"
+                else "输入关键词（如 visa、招行）后回车搜索",
+                onSearch = { if (!isCardentify) searchCardArt() },
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                if (source == CardLibrary.SOURCE_CARDENTIFY) {
-                    Button(onClick = { source = CardLibrary.SOURCE_CARDENTIFY }, modifier = Modifier.weight(1f)) {
-                        Text("Cardentify 图库")
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            source = CardLibrary.SOURCE_CARDENTIFY
-                            error = null
-                            results = CardLibrary.filterItems(index, query)
-                            limit = PAGE_SIZE
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Cardentify 图库") }
-                }
-                if (source == CardLibrary.SOURCE_CARDART) {
-                    Button(onClick = { source = CardLibrary.SOURCE_CARDART }, modifier = Modifier.weight(1f)) {
-                        Text("CardArt 搜索")
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            source = CardLibrary.SOURCE_CARDART
-                            results = emptyList()
-                            error = null
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("CardArt 搜索") }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it.take(32) },
-                    label = {
-                        Text(
-                            if (source == CardLibrary.SOURCE_CARDENTIFY) "搜索名称 / 发卡行 / 品牌 / BIN"
-                            else "输入关键词后搜索（如 visa、招行）",
-                        )
-                    },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
+
+            if (isCardentify) {
+                StyleFilterChipRow(
+                    options = BRAND_FILTERS.map { it.first },
+                    selected = selectedBrands,
+                    onSelectionChange = { selectedBrands = it },
+                    multiSelect = false,
+                    allowDeselect = true,
                 )
-                if (source == CardLibrary.SOURCE_CARDART) {
-                    Spacer(Modifier.width(8.dp))
-                    Button(onClick = { searchCardArt() }, enabled = !loading && query.isNotBlank()) { Text("搜索") }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (loading) {
-                    ApkUiKitText("正在加载…", role = ApkUiTextRole.Note)
-                } else if (error != null) {
-                    ApkUiKitText(error ?: "", role = ApkUiTextRole.Note)
-                } else if (source == CardLibrary.SOURCE_CARDENTIFY) {
+                Spacer(Modifier.height(6.dp))
+                StyleFilterChipRow(
+                    options = TYPE_FILTERS.map { it.first },
+                    selected = selectedTypes,
+                    onSelectionChange = { selectedTypes = it },
+                    multiSelect = false,
+                    allowDeselect = true,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     ApkUiKitText(
-                        "共 ${index.size} 张，匹配 ${results.size} 张" + if (query.isNotBlank()) "（关键词：$query）" else "",
+                        "共 ${index.size} 张 · 匹配 ${cardentifyItems.size} 张",
                         role = ApkUiTextRole.Note,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { loadCardentify(true) }) { Text("刷新列表") }
-                } else {
-                    ApkUiKitText("CardArt 搜索结果 ${results.size} 条", role = ApkUiTextRole.Note)
+                    TextButton(onClick = { loadCardentify(true) }, enabled = !loading) { Text("刷新列表") }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    ApkUiKitText(
+                        if (searchedArt) "CardArt 搜索结果 ${artItems.size} 条" else "CardArt 需先输入关键词搜索",
+                        role = ApkUiTextRole.Note,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { searchCardArt() },
+                        enabled = !loading && query.isNotBlank(),
+                    ) { Text("搜索") }
                 }
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(8.dp))
 
-            if (source == CardLibrary.SOURCE_CARDART && results.isEmpty() && !loading && error == null) {
-                ApkUiKitText("CardArt 需要先输入关键词再点「搜索」。", role = ApkUiTextRole.Note)
-                Spacer(Modifier.height(8.dp))
-            }
-
-            val visible = results.take(limit)
-            visible.forEach { item ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LibraryThumb(url = item.thumbUrl)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        ApkUiKitText(item.title, role = ApkUiTextRole.ActionLabel, maxLines = 2)
-                        val meta = buildList {
-                            if (item.issuer.isNotBlank()) add(item.issuer)
-                            if (item.brand.isNotBlank()) add(item.brand)
-                            if (item.cardType.isNotBlank()) add(item.cardType)
-                            if (item.country.isNotBlank()) add(item.country)
-                            if (item.bin.isNotBlank()) add("BIN ${item.bin}")
-                        }.joinToString(" · ")
-                        if (meta.isNotBlank()) {
-                            ApkUiKitText(meta, role = ApkUiTextRole.Note, maxLines = 2)
+            Box(Modifier.fillMaxWidth().height(392.dp)) {
+                when {
+                    loading && results.isEmpty() -> {
+                        Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                            ApkUiKitText("正在加载卡面库…", role = ApkUiTextRole.Note)
+                            Spacer(Modifier.height(8.dp))
+                            SkeletonBlock(Modifier.fillMaxWidth().height(150.dp))
+                            Spacer(Modifier.height(8.dp))
+                            SkeletonBlock(Modifier.fillMaxWidth().height(150.dp))
                         }
-                        ApkUiKitText("来源 ${item.source}", role = ApkUiTextRole.Note)
                     }
-                    Spacer(Modifier.width(8.dp))
-                    if (picking == item.id) {
-                        OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.width(76.dp)) { Text("下载中") }
-                    } else {
-                        Button(onClick = { pick(item) }, modifier = Modifier.width(76.dp)) { Text("使用") }
+
+                    error != null && results.isEmpty() -> {
+                        ApkUiErrorBlock(
+                            message = error ?: "",
+                            modifier = Modifier.fillMaxWidth(),
+                            onRetry = { if (isCardentify) loadCardentify(true) else searchCardArt() },
+                        )
+                    }
+
+                    results.isEmpty() -> {
+                        EmptyState(
+                            icon = com.uuapi.apkuikit.R.drawable.ic_apkuikit_empty,
+                            title = if (isCardentify) "没有匹配的卡面" else "还没有搜索结果",
+                            modifier = Modifier.fillMaxWidth(),
+                            description = if (isCardentify) "换个关键词，或清除品牌 / 类型筛选再试"
+                            else "输入银行名、卡名或关键词后回车搜索",
+                        )
+                    }
+
+                    else -> {
+                        ApkUiUIKitGrid(
+                            results = results,
+                            visible = visible,
+                            picking = picking,
+                            limit = limit,
+                            onPick = { pick(it) },
+                            onLoadMore = { limit += PAGE_SIZE },
+                        )
                     }
                 }
             }
-
-            if (results.size > limit) {
-                OutlinedButton(
-                    onClick = { limit += PAGE_SIZE },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("加载更多（已显示 ${visible.size} / ${results.size}）") }
-                Spacer(Modifier.height(6.dp))
-            }
-            if (source == CardLibrary.SOURCE_CARDENTIFY && results.isEmpty() && !loading && error == null) {
-                ApkUiKitText("没有匹配的卡面，换个关键词试试。", role = ApkUiTextRole.Note)
-            }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
 
 @Composable
-private fun LibraryThumb(url: String) {
+private fun ApkUiUIKitGrid(
+    results: List<CardLibrary.LibraryItem>,
+    visible: List<CardLibrary.LibraryItem>,
+    picking: String?,
+    limit: Int,
+    onPick: (CardLibrary.LibraryItem) -> Unit,
+    onLoadMore: () -> Unit,
+) {
+    ApkUiAdaptiveGridWrapper {
+        items(visible, key = { it.source + "_" + it.id }) { item ->
+            LibraryCardTile(item = item, picking = picking == item.id, onClick = { onPick(item) })
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            when {
+                results.size > limit -> ApkUiLoadMoreFooter(
+                    loadingMore = false,
+                    endReached = false,
+                    onLoadMore = onLoadMore,
+                )
+                else -> ApkUiKitText(
+                    "已显示全部 ${results.size} 张，点击任意卡面下载并进入编辑",
+                    role = ApkUiTextRole.Note,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Thin wrapper so the library grid keeps a fixed viewport inside the bottom sheet. */
+@Composable
+private fun ApkUiAdaptiveGridWrapper(content: androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit) {
+    com.uuapi.apkuikit.ApkUiAdaptiveGrid(
+        modifier = Modifier.fillMaxSize(),
+        minCellWidth = 150.dp,
+        contentPadding = PaddingValues(0.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun LibraryCardTile(
+    item: CardLibrary.LibraryItem,
+    picking: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(scheme.surfaceContainerHigh)
+            .clickable(enabled = !picking, onClick = onClick),
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1.58f)) {
+            LibraryThumb(url = item.thumbUrl, modifier = Modifier.fillMaxSize())
+            Pill(
+                text = item.source,
+                container = scheme.scrim.copy(alpha = 0.55f),
+                content = scheme.inverseOnSurface,
+                modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+            )
+            if (picking) {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(scheme.scrim.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = scheme.inverseOnSurface,
+                    )
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+            ApkUiKitText(item.title, role = ApkUiTextRole.ActionLabel, maxLines = 2)
+            val sub = listOf(item.issuer, item.brand, item.cardType, item.country)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            if (sub.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                ApkUiKitText(sub, role = ApkUiTextRole.Note, maxLines = 1)
+            }
+            if (item.bin.isNotBlank()) {
+                ApkUiKitText("BIN ${item.bin}", role = ApkUiTextRole.Note, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryThumb(url: String, modifier: Modifier = Modifier) {
     val bitmap by produceState<ImageBitmap?>(
         initialValue = LibraryThumbCache.get(url),
         key1 = url,
@@ -277,13 +400,11 @@ private fun LibraryThumb(url: String) {
         }
     }
     Box(
-        modifier = Modifier
-            .size(width = 96.dp, height = 64.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        bitmap?.let { image ->
+        val image = bitmap
+        if (image != null) {
             Image(
                 bitmap = image,
                 contentDescription = null,

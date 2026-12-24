@@ -31,6 +31,9 @@ import com.uuapi.apkuikit.ApkUiTextRole
 import com.uuapi.apkuikit.GroupCard
 import com.uuapi.apkuikit.RowDivider
 import com.uuapi.apkuikit.SectionHeader
+import com.uuapi.apkuikit.SegmentedTabs
+import com.uuapi.apkuikit.StyleChip
+import com.uuapi.apkuikit.StyleSearchField
 import com.uuapi.apkuikit.SettingsActionRow
 import com.uuapi.apkuikit.StatusTag
 import com.uuapi.apkuikit.StyleBottomSheet
@@ -153,23 +156,28 @@ fun LazyListScope.CardsScreen(
                 }
             }
         } else {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text("搜索 URL / 摘要 / 上下文") },
-                singleLine = true,
+            StyleSearchField(
+                query = query,
+                onQueryChange = { query = it.take(40) },
                 modifier = Modifier.fillMaxWidth(),
+                placeholder = "搜索 URL / 摘要 / 上下文 / 标签",
             )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                listOf("all" to "全部", "mapped" to "已换肤", "raw" to "原图").forEach { (value, label) ->
-                    if (filter == value) {
-                        Button(onClick = { filter = value }, modifier = Modifier.weight(1f)) { Text(label) }
-                    } else {
-                        OutlinedButton(onClick = { filter = value }, modifier = Modifier.weight(1f)) { Text(label) }
+            Spacer(Modifier.height(8.dp))
+            SegmentedTabs(
+                options = listOf("全部", "已换肤", "原图"),
+                selectedIndex = when (filter) {
+                    "mapped" -> 1
+                    "raw" -> 2
+                    else -> 0
+                },
+                onSelect = { idx ->
+                    filter = when (idx) {
+                        1 -> "mapped"
+                        2 -> "raw"
+                        else -> "all"
                     }
-                }
-            }
+                },
+            )
             Spacer(Modifier.height(8.dp))
             val allTags = snap.seen
                 .mapNotNull { e -> snap.config.cards[e.sha256]?.tag?.takeIf { it.isNotBlank() } }
@@ -180,11 +188,11 @@ fun LazyListScope.CardsScreen(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 ) {
                     (listOf<String?>(null) + allTags).forEach { tag ->
-                        if (selectedTag == tag) {
-                            Button(onClick = { selectedTag = tag }) { Text(tag ?: "全部标签") }
-                        } else {
-                            OutlinedButton(onClick = { selectedTag = tag }) { Text(tag ?: "全部标签") }
-                        }
+                        StyleChip(
+                            text = tag ?: "全部标签",
+                            selected = selectedTag == tag,
+                            onClick = { selectedTag = tag },
+                        )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -286,16 +294,15 @@ fun LazyListScope.CardsScreen(
             StyleBottomSheet(title = "为 ${card.label} 选择卡面", onDismissRequest = { selectedCard = null }) {
                 ApkUiKitText("应用到哪个槽位", role = ApkUiTextRole.Note)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("list" to "列表", "tap" to "刷卡", "both" to "两者").forEach { (value, label) ->
-                        val selected = slot == value
-                        if (selected) {
-                            Button(onClick = { slot = value }, modifier = Modifier.weight(1f)) { Text(label) }
-                        } else {
-                            OutlinedButton(onClick = { slot = value }, modifier = Modifier.weight(1f)) { Text(label) }
-                        }
-                    }
-                }
+                SegmentedTabs(
+                    options = listOf("列表", "刷卡", "两者"),
+                    selectedIndex = when (slot) {
+                        "tap" -> 1
+                        "both" -> 2
+                        else -> 0
+                    },
+                    onSelect = { idx -> slot = listOf("list", "tap", "both")[idx] },
+                )
                 Spacer(Modifier.height(10.dp))
                 val kind = ArtworkKeys.kindOf(card.url)
                 val recommended = when (kind) {
@@ -418,15 +425,15 @@ fun LazyListScope.CardsScreen(
             StyleBottomSheet(title = "批量套用内置设计", onDismissRequest = { showBatch = false }) {
                 ApkUiKitText("应用到哪个槽位", role = ApkUiTextRole.Note)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("list" to "列表", "tap" to "刷卡", "both" to "两者").forEach { (value, label) ->
-                        if (batchSlot == value) {
-                            Button(onClick = { batchSlot = value }, modifier = Modifier.weight(1f)) { Text(label) }
-                        } else {
-                            OutlinedButton(onClick = { batchSlot = value }, modifier = Modifier.weight(1f)) { Text(label) }
-                        }
-                    }
-                }
+                SegmentedTabs(
+                    options = listOf("列表", "刷卡", "两者"),
+                    selectedIndex = when (batchSlot) {
+                        "tap" -> 1
+                        "both" -> 2
+                        else -> 0
+                    },
+                    onSelect = { idx -> batchSlot = listOf("list", "tap", "both")[idx] },
+                )
                 Spacer(Modifier.height(10.dp))
                 ApkUiKitText("选择模板（将应用到 ${snap?.seen?.size ?: 0} 张卡片）", role = ApkUiTextRole.Note)
                 Spacer(Modifier.height(8.dp))
