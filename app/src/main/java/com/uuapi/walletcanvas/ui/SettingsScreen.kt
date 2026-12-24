@@ -1,5 +1,7 @@
 package com.uuapi.walletcanvas.ui
 
+import com.uuapi.walletcanvas.R
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -137,7 +139,7 @@ fun LazyListScope.SettingsScreen(
         SectionHeader("外观")
         GroupCard {
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_view,
+                icon = R.drawable.ic_wc_cards,
                 title = "外观与配色",
                 summary = "COUI / MIUIX / Mochi / Material 四皮肤 · 主题色 · 磨砂底栏",
                 onClick = onOpenAppearance,
@@ -147,14 +149,14 @@ fun LazyListScope.SettingsScreen(
         SectionHeader("Hook 位点")
         GroupCard {
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_search,
+                icon = R.drawable.ic_wc_search,
                 title = "卡面入口位点（M0 探针）",
                 summary = "当前 ${config.hookSignatures.count { it.enabled }} 个生效位点 · 填写当前 Wallet 版本类名与方法",
                 onClick = { showHookEditor = true },
             )
             RowDivider()
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_menu_compass,
+                icon = R.drawable.ic_wc_tune,
                 title = "自动探测图片加载入口（实验）",
                 summary = "尝试 Hook Glide / Coil 的加载入口，免填混淆类名；识别结果会出现在卡片页",
                 checked = config.autoImageLoaderHook,
@@ -166,7 +168,7 @@ fun LazyListScope.SettingsScreen(
         SectionHeader("自动化")
         GroupCard {
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_lock_idle_lock,
+                icon = R.drawable.ic_wc_lock,
                 title = "隐私素卡模式",
                 summary = "全局切换为无徽标、无卡名的统一卡面",
                 checked = config.globalMode == "privacy",
@@ -175,7 +177,7 @@ fun LazyListScope.SettingsScreen(
             }
             RowDivider()
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_menu_add,
+                icon = R.drawable.ic_wc_add,
                 title = "新卡自动套肤",
                 summary = "未单独映射的新卡自动使用内置默认设计（violet）",
                 checked = config.autoSkinNewCards,
@@ -184,14 +186,14 @@ fun LazyListScope.SettingsScreen(
             }
             RowDivider()
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_menu_rotate,
+                icon = R.drawable.ic_wc_refresh,
                 title = "自愈巡检（打开应用时自动执行）",
                 summary = "校验卡面图片是否完整，缺失时按设计重新生成",
                 checked = stateStore.autoRestoreWatchdog,
             ) { stateStore.autoRestoreWatchdog = it }
             RowDivider()
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_menu_save,
+                icon = R.drawable.ic_wc_backup,
                 title = "自动本地备份",
                 summary = "每次套用或导入后把 config.json 写入 Downloads/WalletCanvas/backups（保留最近 10 份）",
                 checked = stateStore.autoBackupEnabled,
@@ -201,7 +203,7 @@ fun LazyListScope.SettingsScreen(
         SectionHeader("场景规则")
         GroupCard {
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_menu_view,
+                icon = R.drawable.ic_wc_cards,
                 title = "深色自动换肤",
                 summary = "系统夜间模式时全部卡片切换为内置 Midnight 设计（由 Hook 进程判定）",
                 checked = config.rules.any { it.trigger == "dark_mode" && it.enabled },
@@ -210,7 +212,7 @@ fun LazyListScope.SettingsScreen(
             }
             RowDivider()
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_menu_recent_history,
+                icon = R.drawable.ic_wc_time,
                 title = "定时换肤（每天 22:00–07:00）",
                 summary = "本地时间落在夜间时段时使用 Midnight 设计，白天恢复原映射",
                 checked = config.rules.any { it.trigger == "schedule" && it.enabled },
@@ -219,7 +221,7 @@ fun LazyListScope.SettingsScreen(
             }
             RowDivider()
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_menu_today,
+                icon = R.drawable.ic_wc_time,
                 title = "周末定时换肤（周六日 22:00–07:00）",
                 summary = "仅在周六、周日夜间时段使用 Midnight 设计",
                 checked = config.rules.any { it.trigger == "schedule_weekend" && it.enabled },
@@ -228,7 +230,7 @@ fun LazyListScope.SettingsScreen(
             }
             RowDivider()
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_menu_day,
+                icon = R.drawable.ic_wc_time,
                 title = "每日轮换",
                 summary = "按日期在 6 套内置设计之间轮换（同一卡当天固定）",
                 checked = config.rules.any { it.trigger == "daily_rotate" && it.enabled },
@@ -237,7 +239,7 @@ fun LazyListScope.SettingsScreen(
             }
             RowDivider()
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_menu_compass,
+                icon = R.drawable.ic_wc_tune,
                 title = "充电中换肤（Aurora）",
                 summary = "读取电池状态文件，充电或已充满时使用 Aurora 设计",
                 checked = config.rules.any { it.trigger == "charging" && it.enabled },
@@ -246,7 +248,7 @@ fun LazyListScope.SettingsScreen(
             }
             RowDivider()
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_menu_info_details,
+                icon = R.drawable.ic_wc_info,
                 title = "低电量换肤（<20% → Midnight）",
                 summary = "电量低于 20% 时使用 Midnight 设计",
                 checked = config.rules.any { it.trigger == "low_battery" && it.enabled },
@@ -258,14 +260,14 @@ fun LazyListScope.SettingsScreen(
         SectionHeader("隐私与安全")
         GroupCard {
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_lock_lock,
+                icon = R.drawable.ic_wc_lock,
                 title = "应用锁（设备凭证）",
                 summary = "每次打开需验证 PIN / 图案 / 生物识别（下次打开生效）",
                 checked = stateStore.appLockEnabled,
             ) { stateStore.appLockEnabled = it }
             RowDivider()
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_menu_view,
+                icon = R.drawable.ic_wc_cards,
                 title = "防截屏（FLAG_SECURE）",
                 summary = "阻止截屏与最近任务缩略图，立即生效",
                 checked = stateStore.secureScreen,
@@ -312,28 +314,28 @@ fun LazyListScope.SettingsScreen(
         SectionHeader("数据")
         GroupCard {
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_agenda,
+                icon = R.drawable.ic_wc_backup,
                 title = "设计管理（${config.designs.size} 个设计）",
                 summary = "查看引用数、重命名、删除，导出 / 导入设计包",
                 onClick = { showDesignManager = true },
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_save,
+                icon = R.drawable.ic_wc_backup,
                 title = "导出备份文件",
                 summary = "把完整 config.json（卡片 / 设计 / 规则 / 位点）保存为 JSON 文件",
                 onClick = { exportLauncher.launch("walletcanvas-backup.json") },
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_upload,
+                icon = R.drawable.ic_wc_backup,
                 title = "导入备份文件",
                 summary = "选择之前导出的 JSON，整体替换当前配置并重启 Wallet",
                 onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_edit,
+                icon = R.drawable.ic_wc_edit,
                 title = "导出配置快照到时间线",
                 summary = "把当前 config.json 快照记录到时间线（JSON）",
                 onClick = {
@@ -346,21 +348,21 @@ fun LazyListScope.SettingsScreen(
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_manage,
+                icon = R.drawable.ic_wc_tune,
                 title = "单次写入缓存（OneShot）",
                 summary = "临时 root 兼容：原地覆写某张卡的 Glide 缓存文件（首次先备份原图）",
                 onClick = { showOneShot = true },
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_manage,
+                icon = R.drawable.ic_wc_tune,
                 title = "立即执行自愈巡检",
                 summary = "检查已引用卡面图片是否缺失，并重新生成",
                 onClick = { runAction { coordinator.selfHeal() } },
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_revert,
+                icon = R.drawable.ic_wc_refresh,
                 title = "还原全部原图并卸载",
                 summary = "清除所有映射并停止 Wallet，卸载后无残留自定义卡面",
                 onClick = { showRestoreAll = true },

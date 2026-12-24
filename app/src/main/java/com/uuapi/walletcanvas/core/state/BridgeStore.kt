@@ -58,7 +58,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
     class RootFs : Fs {
         override fun exists(path: String): Boolean = RootShell.run("test -f '$path'").ok
         override fun readText(path: String): String? {
-            val r = RootShell.run("cat '$path' 2>/dev/null")
+            val r = RootShell.run("cat '$path'")
             return if (r.ok) r.stdout else null
         }
         override fun writeText(path: String, content: String): Boolean =

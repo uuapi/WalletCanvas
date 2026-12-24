@@ -1,5 +1,7 @@
 package com.uuapi.walletcanvas.ui
 
+import com.uuapi.walletcanvas.R
+
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,7 +59,7 @@ fun AppearanceScreen(
             )
             RowDivider()
             SettingsSwitchRow(
-                icon = android.R.drawable.ic_menu_view,
+                icon = R.drawable.ic_wc_cards,
                 title = "磨砂悬浮底栏",
                 summary = "设备支持实时模糊时启用玻璃效果",
                 checked = appearancePrefs.frostedBar,
@@ -85,7 +87,7 @@ fun AppearanceScreen(
         Spacer(Modifier.height(16.dp))
         GroupCard {
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_revert,
+                icon = R.drawable.ic_wc_refresh,
                 title = "恢复默认外观",
                 summary = "COUI 皮肤 + 跟随系统壁纸取色",
                 onClick = {

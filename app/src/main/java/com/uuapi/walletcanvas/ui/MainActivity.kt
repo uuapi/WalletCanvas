@@ -1,5 +1,7 @@
 package com.uuapi.walletcanvas.ui
 
+import com.uuapi.walletcanvas.R
+
 import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Bundle
@@ -256,10 +258,10 @@ private fun WalletCanvasRoot(
                 Box(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
                     FloatingCapsuleBar(
                         items = listOf(
-                            FloatingNavItem(android.R.drawable.ic_dialog_info, "状态"),
-                            FloatingNavItem(android.R.drawable.ic_menu_view, "卡片"),
-                            FloatingNavItem(android.R.drawable.ic_menu_today, "时间线"),
-                            FloatingNavItem(android.R.drawable.ic_menu_manage, "设置"),
+                            FloatingNavItem(R.drawable.ic_wc_info, "状态"),
+                            FloatingNavItem(R.drawable.ic_wc_cards, "卡片"),
+                            FloatingNavItem(R.drawable.ic_wc_time, "时间线"),
+                            FloatingNavItem(R.drawable.ic_wc_tune, "设置"),
                         ),
                         selectedIndex = tab,
                         onSelect = { tab = it },

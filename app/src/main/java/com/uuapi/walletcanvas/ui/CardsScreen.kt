@@ -1,5 +1,7 @@
 package com.uuapi.walletcanvas.ui
 
+import com.uuapi.walletcanvas.R
+
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -106,7 +108,7 @@ fun LazyListScope.CardsScreen(
         TopBarTitle("卡片", "从 Google Wallet 识别到 ${snap?.seen?.size ?: 0} 张卡面")
         Spacer(Modifier.height(8.dp))
         SettingsActionRow(
-            icon = android.R.drawable.ic_menu_rotate,
+            icon = R.drawable.ic_wc_refresh,
             title = "重新扫描",
             summary = "重新读取卡面 URL 与映射状态",
             onClick = onRefresh,
@@ -115,14 +117,14 @@ fun LazyListScope.CardsScreen(
 
         GroupCard {
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_gallery,
+                icon = R.drawable.ic_wc_cards,
                 title = "批量套用内置设计",
                 summary = "选择模板与槽位后应用到全部已识别卡片",
                 onClick = { showBatch = true },
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_lock_idle_lock,
+                icon = R.drawable.ic_wc_lock,
                 title = "一键隐私素卡",
                 summary = "全局切换无徽标、无卡名的统一素卡，再点恢复",
                 onClick = {

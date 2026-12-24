@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.8
+
+- 修复 KernelSU 挂载命名空间下看不到 Wallet 数据目录的问题：`RootShell` 优先使用 `su -M`（全局命名空间），不支持时回退普通 `su -c`。
+- 修复 `onPackageReady` 被以关联包名（如 `com.google.android.gms`）回调导致过滤失败的问题：改为按真实进程名判定，并保证每个进程只安装一次 Hook。
+- 修复设置页崩溃：`android.R.drawable` 中部分图标既非矢量也非位图，ApkUiKit `StyleIcon` 无法加载；全部替换为内置 12 个矢量图标。
+- 新增运行日志：模块构造 / `onPackageReady` 进程与 UID / 安装请求，以及失败的 root 命令（截断输出）。
+
 ## 0.1.7
 
 - 修复 `META-INF/xposed/module.prop` 被写成单行导致 LSPosed 无法解析、模块不出现在模块列表的问题（改为每行一个键值）。

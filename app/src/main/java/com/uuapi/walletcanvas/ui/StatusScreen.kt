@@ -1,5 +1,7 @@
 package com.uuapi.walletcanvas.ui
 
+import com.uuapi.walletcanvas.R
+
 import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -125,7 +127,7 @@ fun LazyListScope.StatusScreen(
         TopBarTitle("WalletCanvas", "Google Wallet 卡面自定义 · libxposed API 102")
         Spacer(Modifier.height(8.dp))
         SettingsActionRow(
-            icon = android.R.drawable.ic_menu_rotate,
+            icon = R.drawable.ic_wc_refresh,
             title = "重新检测",
             summary = "读取最新 Hook 状态与已识别卡面",
             onClick = onRefresh,
@@ -241,7 +243,7 @@ fun LazyListScope.StatusScreen(
                 status.suggestedSites.forEachIndexed { index, site ->
                     if (index > 0) RowDivider()
                     SettingsActionRow(
-                        icon = android.R.drawable.ic_menu_add,
+                        icon = R.drawable.ic_wc_add,
                         title = "采用 ${site.className.substringAfterLast('.')}#${site.methodName}",
                         summary = "(${site.parameterTypes.joinToString(",")}) · urlArgIndex=${site.urlArgIndex}",
                         onClick = { runAction { coordinator.addHookSignatures(listOf(site)) } },
@@ -249,7 +251,7 @@ fun LazyListScope.StatusScreen(
                 }
                 RowDivider()
                 SettingsActionRow(
-                    icon = android.R.drawable.ic_menu_agenda,
+                    icon = R.drawable.ic_wc_backup,
                     title = "全部采用（${status.suggestedSites.size} 个）",
                     summary = "写入 hookSignatures 并重启 Wallet；之后可关闭自动探测开关",
                     onClick = { runAction { coordinator.addHookSignatures(status.suggestedSites) } },
@@ -261,7 +263,7 @@ fun LazyListScope.StatusScreen(
         SectionHeader("反馈")
         GroupCard {
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_share,
+                icon = R.drawable.ic_wc_share,
                 title = "记录诊断报告",
                 summary = "含 root / Hook 状态 / 挂载点 / 最近卡面数量（已脱敏）",
                 onClick = {
@@ -273,7 +275,7 @@ fun LazyListScope.StatusScreen(
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_send,
+                icon = R.drawable.ic_wc_share,
                 title = "分享诊断报告",
                 summary = "通过系统分享面板发送脱敏报告文本",
                 onClick = {
@@ -290,7 +292,7 @@ fun LazyListScope.StatusScreen(
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_edit,
+                icon = R.drawable.ic_wc_edit,
                 title = "复制诊断报告",
                 summary = "复制脱敏报告文本到剪贴板",
                 onClick = {
@@ -306,7 +308,7 @@ fun LazyListScope.StatusScreen(
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_manage,
+                icon = R.drawable.ic_wc_tune,
                 title = "一键修复（巡检 + 清空 URL + 重启 Wallet）",
                 summary = "重新生成缺失卡面图片、清空已识别 URL 并重启 Wallet",
                 onClick = {
@@ -323,14 +325,14 @@ fun LazyListScope.StatusScreen(
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_search,
+                icon = R.drawable.ic_wc_search,
                 title = "配置 Hook 位点",
                 summary = "M0 探针：为当前 Wallet 版本填写卡面 URL 入口",
                 onClick = onOpenHookSettings,
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_info_details,
+                icon = R.drawable.ic_wc_info,
                 title = "最近状态更新",
                 summary = if (status.lastUpdate > 0) {
                     formatTime(status.lastUpdate)
@@ -339,7 +341,7 @@ fun LazyListScope.StatusScreen(
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_rotate,
+                icon = R.drawable.ic_wc_refresh,
                 title = "重启 Wallet",
                 summary = "强制停止 Google Wallet，下次打开重新加载模块与卡面",
                 onClick = {
@@ -351,7 +353,7 @@ fun LazyListScope.StatusScreen(
             )
             RowDivider()
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_close_clear_cancel,
+                icon = R.drawable.ic_wc_delete,
                 title = "清空已识别 URL",
                 summary = "清空 seen.json，重新打开 Wallet 浏览卡片可重新识别",
                 onClick = {

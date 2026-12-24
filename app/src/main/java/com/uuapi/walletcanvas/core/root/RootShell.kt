@@ -12,6 +12,29 @@ object RootShell {
     data class Result(val ok: Boolean, val stdout: String, val stderr: String)
 
     /**
+     * KernelSU / Magisk / APatch expose `su -M` to enter the global mount namespace. Without it
+     * the root shell inherits the calling app's namespace, where /data/data only contains this
+     * app (and GMS) — Wallet's data dir would look like it does not exist. Probed once and
+     * falling back to plain `su -c` on frameworks that do not support the flag.
+     */
+    private val mountMaster: Boolean by lazy { detectMountMaster() }
+
+    private fun detectMountMaster(): Boolean = try {
+        val process = ProcessBuilder("su", "-M", "-c", "id -u")
+            .redirectErrorStream(true)
+            .start()
+        val out = process.inputStream.bufferedReader().use { it.readText() }
+        val finished = process.waitFor(5, TimeUnit.SECONDS)
+        finished && process.exitValue() == 0 && out.trim() == "0"
+    } catch (t: Throwable) {
+        false
+    }
+
+    private fun shell(command: String): ProcessBuilder =
+        if (mountMaster) ProcessBuilder("su", "-M", "-c", command)
+        else ProcessBuilder("su", "-c", command)
+
+    /**
      * Runs a command through `su -c`.
      *
      * [stdin] is fed through the process pipe instead of being embedded in the command line:
@@ -21,7 +44,7 @@ object RootShell {
      */
     fun run(command: String, timeoutSeconds: Long = 15, stdin: ByteArray? = null): Result {
         return try {
-            val process = ProcessBuilder("su", "-c", command)
+            val process = shell(command)
                 .redirectErrorStream(false)
                 .start()
             val stdout = StringBuilder()
@@ -53,15 +76,30 @@ object RootShell {
             val done = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
             if (!done) {
                 process.destroyForcibly()
+                logFailure(command, "timeout after ${timeoutSeconds}s")
                 Result(false, stdout.toString(), "timeout after ${timeoutSeconds}s")
             } else {
                 outReader.join(1000)
                 errReader.join(1000)
                 writer?.join(1000)
-                Result(process.exitValue() == 0, stdout.toString(), stderr.toString())
+                val ok = process.exitValue() == 0
+                if (!ok) logFailure(command, stderr.toString())
+                Result(ok, stdout.toString(), stderr.toString())
             }
         } catch (t: Throwable) {
+            logFailure(command, t.message ?: t.toString())
             Result(false, "", t.message ?: t.toString())
+        }
+    }
+
+    /** Logs failing root commands (truncated: the command may carry base64 payloads). */
+    private fun logFailure(command: String, detail: String) {
+        if (detail.contains("No such file", ignoreCase = true)) return // bridge files start absent
+        runCatching {
+            android.util.Log.w(
+                "WalletCanvasRoot",
+                "cmd=${command.take(140)} err=${detail.trim().take(240)}",
+            )
         }
     }
 

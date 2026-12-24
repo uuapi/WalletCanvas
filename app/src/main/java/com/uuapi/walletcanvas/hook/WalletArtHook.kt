@@ -20,7 +20,8 @@ object WalletArtHook {
 
     fun install(base: XposedInterface, classLoader: ClassLoader, walletVersion: String) {
         val bridge = BridgeStore(BridgeStore.LocalFs())
-        bridge.writeStatus(StatusInfo(state = "loading", walletVersion = walletVersion, lastUpdate = System.currentTimeMillis()))
+        val wrote = bridge.writeStatus(StatusInfo(state = "loading", walletVersion = walletVersion, lastUpdate = System.currentTimeMillis()))
+        android.util.Log.i("WalletCanvas", "install start, status written=$wrote, version=$walletVersion")
         val responder = ArtworkResponder(bridge)
 
         executor.execute {

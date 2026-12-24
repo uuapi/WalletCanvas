@@ -1,5 +1,7 @@
 package com.uuapi.walletcanvas.ui
 
+import com.uuapi.walletcanvas.R
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,7 +37,7 @@ fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int) {
         Spacer(Modifier.height(12.dp))
         GroupCard {
             SettingsActionRow(
-                icon = android.R.drawable.ic_menu_delete,
+                icon = R.drawable.ic_wc_delete,
                 title = "清空本地时间线",
                 summary = "仅清除本应用记录，不影响卡面设计",
                 onClick = { stateStore.clearTimeline() },
