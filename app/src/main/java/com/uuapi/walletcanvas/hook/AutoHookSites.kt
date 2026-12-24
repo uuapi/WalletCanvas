@@ -57,6 +57,17 @@ object AutoHookSites {
             enabled = true,
             context = "auto",
         ),
+        // Diagnostic observer: Wallet's own image loader is R8-obfuscated, but every remote
+        // artwork URL still passes through android.net.Uri.parse. Observing it feeds seen.json.
+        HookSignatureSpec(
+            className = "android.net.Uri",
+            methodName = "parse",
+            parameterTypes = listOf("java.lang.String"),
+            urlArgIndex = 0,
+            replaceMode = "arg",
+            enabled = true,
+            context = "auto",
+        ),
     )
 
     fun sameSignature(a: HookSignatureSpec, b: HookSignatureSpec): Boolean =

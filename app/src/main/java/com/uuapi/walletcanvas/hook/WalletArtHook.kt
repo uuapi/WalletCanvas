@@ -41,14 +41,20 @@ object WalletArtHook {
                 var lastError: String? = null
 
                 for (spec in manual + auto) {
-                    val method = findMethod(classLoader, spec) ?: continue
+                    val method = findMethod(classLoader, spec)
+                    if (method == null) {
+                        android.util.Log.i("WalletCanvas", "site not found: ${spec.className}#${spec.methodName}(${spec.parameterTypes.joinToString(",")})")
+                        continue
+                    }
                     runCatching {
                         base.hook(method).intercept { chain ->
                             intercept(chain, spec, responder, bridge, classLoader)
                         }
                         if (spec.context == "auto") automatic++ else configured++
+                        android.util.Log.i("WalletCanvas", "site hooked: ${spec.className}#${spec.methodName}(${spec.parameterTypes.joinToString(",")}) ctx=${spec.context}")
                     }.onFailure { t ->
                         lastError = "${spec.className}.${spec.methodName}: ${t.message}"
+                        android.util.Log.w("WalletCanvas", "site hook failed: ${spec.className}#${spec.methodName}", t)
                     }
                 }
 
@@ -82,11 +88,23 @@ object WalletArtHook {
     }
 
     private fun findMethod(classLoader: ClassLoader, spec: HookSignatureSpec): Method? {
-        val clazz = runCatching { classLoader.loadClass(spec.className) }.getOrNull() ?: return null
-        return clazz.declaredMethods.firstOrNull { m ->
-            m.name == spec.methodName &&
-                (spec.parameterTypes.isEmpty() || m.parameterTypes.joinToString(",") == spec.parameterTypes.joinToString(","))
+        val clazz = try {
+            classLoader.loadClass(spec.className)
+        } catch (t: Throwable) {
+            android.util.Log.i("WalletCanvas", "class not present: ${spec.className} (${t.javaClass.simpleName})")
+            return null
         }
+        val found = clazz.declaredMethods.firstOrNull { m ->
+            m.name == spec.methodName &&
+                (spec.parameterTypes.isEmpty() ||
+                    m.parameterTypes.joinToString(",") { it.name } == spec.parameterTypes.joinToString(","))
+        }
+        if (found == null) {
+            val overloads = clazz.declaredMethods.filter { it.name == spec.methodName }
+                .map { it.parameterTypes.joinToString(",") { p -> p.name } }
+            android.util.Log.i("WalletCanvas", "no matching overload on ${spec.className}#${spec.methodName}; declared=$overloads")
+        }
+        return found
     }
 
     private fun intercept(

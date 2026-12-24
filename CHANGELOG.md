@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.9
+
+- 修复 Hook 位点参数类型匹配永远失败的问题：`Class.toString()` 得到 `"class java.lang.String"`，与 `hookSignatures` 里的 `"java.lang.String"` 永不相等（手动位点同样受影响）。
+- 自动位点新增 `android.net.Uri#parse(String)` 通用候选：Wallet 26.46.1021153640 已混淆 Glide/Fife，Glide/Coil 候选全部跳过，该入口可稳定挂载并完成替换。
+- 实测链路：套用极光设计后 Wallet 卡片列表对应卡面立即变为本地 PNG，还原后恢复原图；`sha256(卡面 URL)` 与 Wallet Glide 磁盘缓存文件名一致。
+- 位点安装日志：打印每个候选的挂载 / 跳过原因。
+
 ## 0.1.8
 
 - 修复 KernelSU 挂载命名空间下看不到 Wallet 数据目录的问题：`RootShell` 优先使用 `su -M`（全局命名空间），不支持时回退普通 `su -c`。

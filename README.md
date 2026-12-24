@@ -370,9 +370,11 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 | Glide | `com.bumptech.glide.RequestBuilder#load(Object)` | 部分版本经泛型重载进入 |
 | Coil 2 | `coil.request.ImageRequest$Builder#data(Object)` | Coil 2 的模型入口 |
 | Coil 3 | `coil3.request.ImageRequest$Builder#data(Object)` | Coil 3 的模型入口 |
+| 通用 | `android.net.Uri#parse(String)` | 框架稳定入口：任何远程卡面 URL 都会经过这里；命中已映射卡片时把 `http(s)` 换成 `file://`，由 Wallet 自带的图片库加载本地 PNG |
 
 - 只安装实际存在的类与方法；与手动配置签名重复的候选自动跳过；
 - 自动位点以 `context = "auto"` 记录到 `seen.json`，在「卡片」页的条目摘要中可见；
+- **实测（Wallet 26.46.1021153640）**：Google Wallet 用 R8 混淆了 Glide / Fife，`com.bumptech.glide.RequestBuilder` 等类在 APK 中已不存在，Glide / Coil 候选全部跳过；而 `android.net.Uri#parse` 能稳定挂载并完成替换（套用后卡片立即变为本地设计，还原后恢复原图）。该版本卡面 URL 形如 `https://lh3.googleusercontent.com/...`，`sha256(url)` 与 Wallet Glide 磁盘缓存文件名一致；
 - **实验性**：自动位点会捕获 Wallet 内所有图片 URL（头像、图标等），`seen.json` 与「卡片」页会出现非卡面条目；映射替换仍只作用于已配置的卡片，未配置时不会改动任何图片（`autoSkinNewCards` 也不作用于 `auto` 上下文）。
 
 ### 智能位点推荐
