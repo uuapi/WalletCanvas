@@ -1,265 +1,465 @@
-# WalletCanvas
+<div align="center">
 
-[![Android CI](https://github.com/uuapi/WalletCanvas/actions/workflows/android.yml/badge.svg)](https://github.com/uuapi/WalletCanvas/actions/workflows/android.yml)
-[![Latest release](https://img.shields.io/github/v/release/uuapi/WalletCanvas?label=release)](https://github.com/uuapi/WalletCanvas/releases)
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
-[![Android](https://img.shields.io/badge/Android-12%2B%20(API%2031)-3ddc84?logo=android&logoColor=white)](#系统要求)
-[![libxposed](https://img.shields.io/badge/libxposed-API%20102-6f42c1)](https://github.com/libxposed/api)
-[![Scope](https://img.shields.io/badge/scope-Google%20Wallet-4285f4?logo=google&logoColor=white)](#系统要求)
+# WalletCanvas · Google Wallet 卡面自定义
 
-> **为 Google Wallet 提供可编程卡面替换的 LSPosed 模块。**
-> 以「效果级去重」为设计原则，统一 `gwallet-cardart` 与 `ZetaCard` 的用户可见能力，并通过单一替换决策点、单图像合成管线和四文件跨进程桥实现可维护、可诊断、可随版本适配的卡面自定义。
+**替换 Google Wallet 支付卡卡面 · 单一替换决策点 · 四文件跨进程桥 · ApkUiKit COUI 四页签**
 
-- **包名**：`io.github.uuapi.walletcanvas`
-- **模块入口**：libxposed API 102（`com.uuapi.walletcanvas.XposedMain`）
-- **作用域**：仅 `com.google.android.apps.walletnfcrel`
-- **界面**：Jetpack Compose + [ApkUiKit](https://github.com/uuapi/apkuikit)（默认 COUI，可切换四套皮肤）
-- **许可**：GPL-3.0
+[![CI](https://github.com/uuapi/WalletCanvas/actions/workflows/android.yml/badge.svg)](https://github.com/uuapi/WalletCanvas/actions/workflows/android.yml)
+[![Release](https://img.shields.io/github/v/release/uuapi/WalletCanvas?color=4338CA&label=release)](https://github.com/uuapi/WalletCanvas/releases)
+[![Platform](https://img.shields.io/badge/platform-Android%2012%2B-3DDC84?logo=android&logoColor=white)](#系统要求)
+[![LSPosed](https://img.shields.io/badge/LSPosed-libxposed%20API%20102-4338CA?logo=x)](#构建)
+[![UI](https://img.shields.io/badge/UI-ApkUiKit%200.12.1%20%2B%20Compose-7F52FF?logo=jetpackcompose&logoColor=white)](#界面)
+[![minSdk](https://img.shields.io/badge/minSdk-31-blue)](app/build.gradle)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+
+*效果级并集融合 [gwallet-cardart](https://github.com/andyching168/gwallet-cardart) 与 [ZetaCard](https://github.com/hxfuxyy/ZetaCard) · 包名 `io.github.uuapi.walletcanvas` · 独立签名维护*
+
+</div>
 
 ---
 
 ## 目录
 
-- [概述](#概述)
-- [核心特性](#核心特性)
-- [系统要求](#系统要求)
-- [快速开始](#快速开始)
-- [配置卡面入口（M0）](#配置卡面入口m0)
-- [架构设计](#架构设计)
-- [构建与开发](#构建与开发)
-- [持续集成与签名](#持续集成与签名)
-- [版本与发布](#版本与发布)
-- [已知限制与排错](#已知限制与排错)
+- [三分钟上手](#三分钟上手)
+- [这是什么](#这是什么)
+- [问题背景：Google Wallet 卡面怎么换](#问题背景google-wallet-卡面怎么换)
+- [工作原理](#工作原理)
+  - [替换决策](#替换决策)
+  - [Hook 位点矩阵](#hook-位点矩阵)
+  - [图像合成管线](#图像合成管线)
+  - [四文件跨进程桥](#四文件跨进程桥)
+- [界面](#界面)
+- [可选功能](#可选功能)
+  - [隐私素卡](#隐私素卡)
+  - [批量套用与还原](#批量套用与还原)
+  - [M0 位点编辑器](#m0-位点编辑器)
+  - [配置快照与 OneShot 兼容出口](#配置快照与-oneshot-兼容出口)
+- [兼容性与降级设计](#兼容性与降级设计)
+- [工程与质量](#工程与质量)
+- [构建](#构建)
+- [发布到 LSPosed 仓库](#发布到-lsposed-仓库)
+- [卸载与还原](#卸载与还原)
+- [安装](#安装)
+- [排障](#排障)
+- [与参考项目对比](#与参考项目对比)
 - [路线图](#路线图)
-- [贡献](#贡献)
+- [参考引用](#参考引用)
 - [致谢与许可](#致谢与许可)
 
 ---
 
-## 概述
+## 三分钟上手
 
-Google Wallet 的支付卡卡面由远端图片 URL 下发，应用在运行时通过图片加载库拉取并缓存。围绕这一机制，社区已出现两类实现：
+| 步骤 | 操作 | 完成标志 |
+|---|---|---|
+| 1 | LSPosed 中启用模块，作用域只勾选 **Google Wallet**，重启 Google Wallet | 「状态」页结论卡从「尚未收到 Hook 进程状态」变为「正在定位 / 已挂载」 |
+| 2 | 「状态」→「配置 Hook 位点」，按 [M0 探针指南](docs/M0-探针指南.md) 填写当前 Wallet 版本的卡面 URL 入口并保存 | 「挂载点」指标大于 0，检查项「卡面入口」显示 **通过** |
+| 3 | 打开一次 Google Wallet 并浏览卡片列表 | 「卡片」页出现已识别卡面 URL 条目 |
+| 4 | 「卡片」页选择目标卡片 →「选择卡面」→ 选一套内置设计 | 卡片状态变为 **已换肤**，Wallet 重启后卡面生效 |
 
-| 路线 | 代表项目 | 实现方式 | 主要局限 |
-|---|---|---|---|
-| 缓存覆写 | `gwallet-cardart` | 直接替换 Glide 磁盘缓存文件 | 依赖 root 与固定缓存路径，无法感知卡片语义 |
-| 渲染 Hook | `ZetaCard` | Hook 卡面渲染层替换图片 | 受混淆与版本更新影响，需处理位点发现 |
+之后「状态」页的结论卡会直接给出当前结论与原因：未挂载、未配置位点、未识别到 URL 或已生效，不用翻日志。
 
-WalletCanvas 不再叠加第三套机制，而是把两者**最终呈现给用户的效果**取并集，再在实现层去重：
-
-1. **唯一决策点**：`ArtworkResponder.resolve(artUrl)` 是全项目唯一决定「该 URL 返回什么图片」的函数；
-2. **唯一写入口**：`ArtworkCoordinator` 负责编译设计、发布图片、更新映射与重启 Wallet；
-3. **唯一图像管线**：`ArtworkComposer` 以 `DesignSpec` 纯函数重合成，重复编辑不会叠加旧图层；
-4. **不重复造轮子**：不常驻覆写 Glide 缓存、不使用 `inotifyd`、不合成 Glide journal、不维护第二套 WebUI；仅在 OneShot 兼容出口保留一次显式缓存写入。
+> 需要 **Root + LSPosed（libxposed API 102）**。模块不硬编码混淆类名，首次使用必须完成第 2 步的位点配置；Wallet 升级后入口若变化，只需更新位点，无需重装模块。
 
 ---
 
-## 核心特性
+## 这是什么
 
-### 卡面替换
+围绕 Google Wallet 卡面替换，社区已有两条实现路线：`gwallet-cardart` 走 **Glide 磁盘缓存覆写**（常驻监听 + 写 journal），`ZetaCard` 走 **LSPosed 渲染层 Hook**。WalletCanvas 不再叠加第三套机制，而是把两者**最终呈现给用户的效果**取并集，再在实现层去重：
 
-- **URL 入口替换**：在主路径 Hook 卡面图片 URL 加载入口，将远端 URL 替换为模块生成的本地 `file://` 资源，渲染链路无需改动。
-- **6 套内置设计**：`violet`、`midnight`、`aurora`、`ocean`、`holo`、`pearl`，由 `DesignSpec` 驱动，可随时重新编辑并重新合成。
-- **高质量图像管线**：Lanczos3 重采样、sRGB 线性光空间缩放、2× 高清输出，并保留原卡 alpha mask，使圆角与透明区域与原生卡面一致。
-- **一键隐私素卡**：全局切换为无徽标、无卡名的统一素卡，再次切换即可恢复原图，适合展示与录屏场景。
-- **批量套用与单卡还原**：对已识别的卡片批量应用设计，或逐张恢复 Wallet 原始卡面。
-- **OneShot 兼容出口**：面向临时 root 的单次导出场景，原地覆写 Glide 缓存文件并保持 inode、uid/gid、mode 与 SELinux 标签不变；这是全项目唯一显式写缓存的位置。
-
-### 管理与诊断
-
-- **四页签控制台**：`状态 / 卡片 / 时间线 / 设置`，信息架构与 [fcmfix](https://github.com/uuapi/fcmfix) 保持一致。
-- **四套界面皮肤**：COUI（默认）、MIUIX、Mochi、Material，可实时切换主题色、调色板与磨砂底栏。
-- **Hook 位点编辑器**：不硬编码混淆类名与方法名，按当前 Wallet 版本配置并持久化位点，Wallet 更新时只需更新位点。
-- **四文件跨进程桥**：`config.json`、`seen.json`、`status.json`、`artworks/<hash>.png` 位于 Wallet 私有目录，职责单一、易于排查。
-- **状态早写与时间线**：注入初期即写入 `status.json`；换肤、还原、备份与状态事件统一进入本地时间线，诊断报告可一键落盘。
-
-### 面向演进的架构预留
-
-`DesignSpec` 图层与参数分离、`CardIdentityResolver` URL 归一与别名解析、`HookSignatureSpec` 的 `list` / `tap` 上下文区分，为后续差异化能力（列表/刷卡双卡面、品牌基因保留换肤、新卡自动换肤、相似卡防混淆等）预留了扩展点。完整设计见 [`docs/实现文档.md`](docs/实现文档.md)。
-
----
-
-## 系统要求
-
-| 项目 | 要求 |
+| 增量 | 内容 |
 |---|---|
-| 系统 | Android 12 及以上（API 31+） |
-| 框架 | LSPosed / 支持 libxposed API 102 的框架 |
-| Root | Magisk / KernelSU（用于读写 Wallet 私有目录并重启 Wallet） |
-| 目标应用 | Google Wallet（`com.google.android.apps.walletnfcrel`） |
-| 构建环境 | JDK 21、Android SDK Platform 37.2、Build-Tools 37.0.0 |
+| **统一替换决策** | 全项目唯一 `ArtworkResponder.resolve(artUrl, context)`：读 `config.json`、记录 `seen.json`、返回本地 `file://` URI 或 `null` 原样放行。URL 入口 Hook 直接改图片加载入参，渲染链路无需改动 |
+| **统一写入口** | 全项目唯一 `ArtworkCoordinator`：编译设计 → 发布 `artworks/<hash>.png` → 更新映射 → 重启 Wallet。Hook 进程只做哈希查找，不参与合成 |
+| **统一图像管线** | 全项目唯一 `ArtworkComposer`：以 `DesignSpec` 为输入做纯函数重合成，底图每次从源重新加载，重复编辑不叠加旧图层 |
+| **不重复造轮子** | 不常驻覆写 Glide 缓存、不使用 `inotifyd`、不合成 journal、不维护第二套 WebUI；仅保留 `OneShotExporter` 作为临时 root 兼容出口 |
+| **界面** | Jetpack Compose + ApkUiKit 0.12.1，四页签「状态 / 卡片 / 时间线 / 设置」，默认 COUI 皮肤，可切换四套设计语言 |
+| **可适配** | Hook 位点由 `config.json` 的 `hookSignatures` 驱动，按当前 Wallet 版本配置，不在代码中固化混淆名 |
+
+本工程采用独立签名 `CN=uuapi Personal Android Signing`；因链接 GPL-3.0 的 ApkUiKit，整体以 **GPL-3.0** 分发。
 
 ---
 
-## 快速开始
+## 问题背景：Google Wallet 卡面怎么换
 
-1. **下载安装**：从 [Releases](https://github.com/uuapi/WalletCanvas/releases) 获取已签名 APK 并安装。
-2. **启用模块**：在 LSPosed 管理器中启用 WalletCanvas，作用域仅勾选 **Google Wallet**，随后重启 Google Wallet。
-3. **配置位点**：打开 WalletCanvas →「状态」→「配置 Hook 位点」，按 [M0 探针指南](docs/M0-探针指南.md) 填写当前 Wallet 版本的卡面 URL 入口并保存。
-4. **识别卡片**：打开一次 Google Wallet 并浏览卡片列表，模块会将识别到的卡面 URL 写入 `seen.json`。
-5. **应用卡面**：回到 WalletCanvas →「卡片」页，选择目标卡片与内置设计，保存后模块会重启 Wallet 使替换生效。
+Google Wallet 的支付卡卡面由远端图片 URL 下发，应用在运行时通过图片加载库拉取、缓存并渲染：
 
-> 位点配置会写入 `config.json` 并持久化；后续 Wallet 升级若入口发生变化，仅需在「配置 Hook 位点」中更新，无需重装模块。
-
----
-
-## 配置卡面入口（M0）
-
-Google Wallet 的卡面加载类与方法经过混淆且随版本变化，因此模块**不内置固定类名**，而是采用配置驱动的 Hook 安装方式：
-
-- 在「状态 → 配置 Hook 位点」中新增位点，需提供：完整类名、方法名、参数类型列表、URL 参数下标、替换方式（`arg` 替换入参 / `result` 替换返回值）；
-- 位点保存后写入 `config.json` 的 `hookSignatures` 字段，模块在下次注入时按位点安装 Hook；
-- 状态页会显示已挂载位点数量与最近一次注入结果，便于确认是否生效。
-
-完整的反编译定位流程、常见入口特征与排错表见 [`docs/M0-探针指南.md`](docs/M0-探针指南.md)。
-
----
-
-## 架构设计
-
-```text
-┌──────────────────────────────┐        ┌──────────────────────────────────────┐
-│  WalletCanvas App (RootFs)   │        │  Google Wallet 进程 (LocalFs)        │
-│                              │        │                                      │
-│  ApkUiKit 四页签 UI          │        │  XposedMain                          │
-│         │                    │        │      │                               │
-│         ▼                    │        │      ▼                               │
-│  ArtworkCoordinator ─────────┼──► config.json ───► ArtworkResponder.resolve()│
-│         │                    │        │                  │                   │
-│         ▼                    │◄── seen.json ────────────┤                   │
-│  ArtworkComposer             │◄── status.json ──────────┤                   │
-│         │                    │        │                  ▼                   │
-│         ▼                    │        │           卡面 URL → file:// 替换    │
-│  artworks/<hash>.png ────────┼────────┼──► Wallet 图片加载与渲染             │
-└──────────────────────────────┘        └──────────────────────────────────────┘
+```mermaid
+flowchart LR
+    DATA[卡片数据] --> URL["卡面 URL<br/>https://…/art.png"]
+    URL --> LOADER[图片加载库<br/>磁盘缓存 + 解码]
+    LOADER --> RENDER[卡面渲染]
+    RENDER --> SCREEN[列表 / 刷卡界面]
 ```
 
-### 跨进程桥协议
+想替换最终显示，只有三个可介入的位置，各自代价不同：
 
-| 文件 | 写入方 | 读取方 | 用途 |
+| 介入位置 | 代表实现 | 做法 | 局限 |
 |---|---|---|---|
-| `config.json` | App | Hook | 全局模式、卡片映射、设计定义、Hook 位点 |
-| `seen.json` | Hook | App | Hook 捕获到的卡面 URL 与上下文 |
-| `status.json` | Hook | App | 注入状态、已挂载位点、失败原因 |
-| `artworks/<hash>.png` | App | Hook / Wallet | 合成后的卡面图片 |
+| 磁盘缓存文件 | `gwallet-cardart` | 覆写 `cache/image_manager_disk_cache/<sha256(url)>.0`，必要时构造缓存项并补写 Glide journal | 依赖固定缓存路径与 Glide 内部格式，常驻监听（`inotifyd`）复杂，无法区分卡片语义 |
+| 渲染层 | `ZetaCard` | Hook 渲染节点替换位图 | 依赖渲染框架实现，版本更新与混淆变化影响面大 |
+| **图片加载入口（本模块）** | WalletCanvas | Hook 接收卡面 URL 的方法，把 `https://…` 替换为 `file://…/artworks/<hash>.png` | 需要为每个 Wallet 版本配置入口位点 |
 
-所有文件位于 `/data/data/com.google.android.apps.walletnfcrel/files/walletcanvas/`，由 `BridgeStore` 统一序列化与读写。
-
-### 模块职责
-
-| 层 | 组件 | 职责 |
-|---|---|---|
-| 入口 | `XposedMain` | libxposed API 102 入口，校验包名后安装 Hook |
-| Hook | `WalletArtHook` | 读取位点配置、安装方法 Hook、维护 `status.json` |
-| 决策 | `ArtworkResponder` | 唯一替换决策：解析 URL、记录 `seen.json`、返回本地资源 URI |
-| 发现 | `ArtworkKeys` / `CardIdentityResolver` | URL 规范化、SHA-256 标识、卡片别名解析 |
-| 状态 | `BridgeStore` / `StateStore` | 跨进程文件桥与本地偏好、时间线 |
-| 合成 | `ArtworkComposer` | 图层合成、Lanczos3 重采样、原卡遮罩保留 |
-| 协调 | `ArtworkCoordinator` | 唯一写入口：编译、发布、更新映射、重启 Wallet |
-| 兼容 | `OneShotExporter` | 临时 root 单次导出，原地覆写 Glide 缓存 |
-| 界面 | `ui/*` | 四页签控制台、外观面板、位点编辑器 |
+入口替换的好处是：替换后的图片仍由 Wallet 自己的图片加载库缓存与解码，缓存键、圆角裁切与渲染流程全部沿用原生逻辑；模块只需要维护「URL → 本地文件」这一张映射。
 
 ---
 
-## 构建与开发
+## 工作原理
+
+`XposedMain`（libxposed API 102 入口）在 `onPackageReady` 中校验包名 `com.google.android.apps.walletnfcrel`，随后调用 `WalletArtHook.install()` 异步安装 Hook。
+
+```mermaid
+flowchart TB
+    subgraph APP["WalletCanvas App 进程（RootFs）"]
+        UI["四页签 UI"] --> COORD["ArtworkCoordinator<br/>唯一写入口"]
+        COORD --> COMPOSER["ArtworkComposer<br/>Lanczos3 + 模板渲染"]
+        COORD --> ROOT["RootShell<br/>su 写文件 / 重启 Wallet"]
+    end
+    subgraph WALLET["Google Wallet 进程（LocalFs）"]
+        XM["XposedMain"] --> HOOK["WalletArtHook<br/>按 hookSignatures 安装"]
+        HOOK --> RESP["ArtworkResponder.resolve()<br/>唯一决策点"]
+        RESP --> LOADER["图片加载库"]
+    end
+    ROOT -- "config.json" --> HOOK
+    ROOT -- "artworks/hash.png" --> RESP
+    RESP -- "seen.json（追加）" --> UI
+    HOOK -- "status.json" --> UI
+```
+
+### 替换决策
+
+所有位点共享同一个决策函数，规则固定且可预测：
+
+```mermaid
+flowchart TB
+    A["resolve(artUrl, context)"] --> B{"以 http 开头?"}
+    B -- 否 --> X["返回 null · 原样放行"]
+    B -- 是 --> C["计算 sha256 · 追加 seen.json"]
+    C --> D{"globalMode 为 privacy / demo?"}
+    D -- 是 --> E["返回 artworks/__mode.png"]
+    D -- 否 --> F{"cards 存在该 sha256 且 enabled?"}
+    F -- 否 --> X
+    F -- 是 --> G{"context 为 tap / quickdraw?"}
+    G -- 是 --> H["tapDesignId ?: listDesignId"]
+    G -- 否 --> I["listDesignId"]
+    H --> J{"designs 存在且图片文件存在?"}
+    I --> J
+    J -- 否 --> X
+    J -- 是 --> K["返回 file://…/artworks/sha256(designId:updatedAt).png"]
+```
+
+- **输出文件名由 `designId` 与 `updatedAt` 决定**：App 侧合成与 Hook 侧查找用同一公式，Hook 进程不需要读取设计参数或位图；
+- **上下文**：`contextOf()` 按声明类名关键字判定——含 `quick` / `tap` 记为 `tap`，含 `cache` 记为 `cache`，其余为 `list`；`tap` 上下文优先使用 `tapDesignId`，未配置时回退 `listDesignId`；
+- **全局模式优先于单卡映射**：隐私素卡在查 `cards` 之前生效，因此已识别和未识别的卡片都会被统一覆盖；
+- **任何一步不满足都返回 `null`**，调用原方法，系统保持原行为。
+
+### Hook 位点矩阵
+
+`WalletArtHook` 读取 `config.json` 中启用的 `hookSignatures`，按「完整类名 + 方法名 + 参数类型（可留空）」在 Wallet 的 `ClassLoader` 中查找方法并安装拦截：
+
+| 位点类型 | `replaceMode` | 匹配条件 | 拦截行为 |
+|---|---|---|---|
+| **URL 参数入口（推荐）** | `arg` | 类名 + 方法名 + 参数类型完全一致；参数类型留空表示不限定 | 取 `urlArgIndex` 指向的实参，若为 `http` 字符串则交给 `resolve()`；命中时替换该实参后调用原方法 |
+| **URL 返回值入口** | `result` | 同上 | 先执行原方法，返回值是 `http` 字符串时交给 `resolve()` 替换 |
+| **参数兜底扫描** | `arg` | 同上 | `urlArgIndex` 位置不是 URL 时，扫描其余 `String` 参数，对首个可替换的 URL 做替换 |
+
+- 参数类型适配：`String` 直接替换；非 `String`（如 `GlideUrl` 一类模型）尝试调用其单 `String` 构造器构造新实例；
+- 找不到类或方法时跳过该位点，不抛异常、不阻塞安装，其余位点继续；
+- 安装结果汇总写入 `status.json`：`active`（至少 1 个位点生效）、`failed`（0 个）、`loading`（安装中）；单个位点安装失败会把原因写进 `message`。
+
+### 图像合成管线
+
+`ArtworkComposer.compose(spec, original, badgeOverlay, namePainter)` 是预览与输出共用的唯一合成函数：
+
+| 阶段 | 实现 |
+|---|---|
+| 底图 | 有 `sourcePath` 时解码本地图片并用 `Lanczos3Resampler`（3-lobe）缩放到目标尺寸；否则由 `DesignCatalog` 按模板程序化绘制 |
+| 色调 | `brightness`（0.2–2.0）与 `shade`（0–0.75）通过 `ColorMatrixColorFilter` 应用 |
+| 图层 | 按 `LayerSpec` 的 `x / y / scale / alpha / visible` 绘制（当前为占位圆角块，真实素材图层在 M1 接入） |
+| 徽标与卡名 | `preserveOriginalBadge` 且有 `badgeOverlay` 时叠回原徽标；`showCardName` 时由 `namePainter` 绘制卡名 |
+| 遮罩 | 传入 `original` 时以 `DST_IN` 应用原卡 alpha mask，保留圆角与透明区（合成器已支持，App 编译路径在 M1 传入原卡位图） |
+| 输出 | 默认 `1032 × 812`；传入原图时为原图 2× 尺寸；PNG 无损写入 `artworks/` |
+
+内置设计 6 套：`violet`、`midnight`、`aurora`、`ocean`、`holo`、`pearl`，由 `DesignCatalog` 以线性渐变程序化渲染，不依赖外部素材。
+
+### 四文件跨进程桥
+
+App 与 Wallet 之间不通过 Binder 或广播通信，只通过 Wallet 私有目录下的四个文件交换状态：
+
+```text
+/data/data/com.google.android.apps.walletnfcrel/files/walletcanvas/
+├── config.json          # 全局模式、卡片映射、设计定义、Hook 位点
+├── seen.json            # Hook 捕获的卡面 URL（JSON Lines，追加写）
+├── status.json          # 注入状态、已挂载位点数、失败原因
+└── artworks/<hash>.png  # 合成后的卡面图片
+```
+
+| 文件 | 写入方 | 读取方 | 格式 | 用途 |
+|---|---|---|---|---|
+| `config.json` | App（`RootFs`） | Hook（`LocalFs`） | JSON | `globalMode`、`cards`（`listDesignId` / `tapDesignId` / `enabled` / `revision`）、`designs`、`hookSignatures`，以及预留的 `autoSkinNewCards` / `rules` |
+| `seen.json` | Hook（`LocalFs`） | App（`RootFs`） | 每行一条 JSON | `url`、`sha256`、`context`、`seenAt`；App 读取最近 300 条并按 `sha256` 去重 |
+| `status.json` | Hook | App | JSON | `state`（`idle` / `loading` / `active` / `failed`）、`walletVersion`、`hookSites`、`lastUpdate`、`message` |
+| `artworks/<hash>.png` | App | Hook / Wallet 图片加载库 | PNG（Base64 传输） | `<hash> = sha256("$designId:${spec.updatedAt}")`；另有 `__privacy.png`、`__demo.png` 两个全局模式资源 |
+
+- `BridgeStore` 是这套协议的唯一实现：Hook 侧用 `LocalFs`，App 侧用 `RootFs`，两侧共用同一份 JSON 序列化与反序列化代码；
+- App 侧通过 `su` 写文件，内容经 Base64 传输（`printf '%s' <base64> | base64 -d > file`），避免 shell 引号与换行损坏；
+- `status.json` 在 Hook 安装开始时即写 `loading`，因此 Wallet 冷启动阶段也能在状态页看到进展。
+
+---
+
+## 界面
+
+Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / 卡片 / 时间线 / 设置**；底栏为悬浮胶囊 `FloatingCapsuleBar`，支持实时模糊的设备可开启磨砂玻璃效果。
+
+| 页面 | 内容 |
+|---|---|
+| **状态** | 标题与「重新检测」；`AuroraBackground` 极光结论卡（`StatusTag` + 结论 + 最近一次 `status.message`）；2×2 指标瓦片（ROOT / 挂载点 / 已套卡面 / 已识别 URL）；「检查项」`GroupCard`（Root 权限 / LSPosed 注入 / 卡面入口 / Wallet 版本）；「反馈」`GroupCard`（记录诊断报告 / 配置 Hook 位点 / 最近状态更新） |
+| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计、一键隐私素卡；已识别卡片列表（URL 尾段标签、`sha256` 前 12 位与 `context`、「已换肤 / 原图」`StatusTag`、「选择卡面 / 还原」）；`StyleBottomSheet` 选择 6 套内置设计 |
+| **时间线** | 「清空本地时间线」；最近事件列表（标题、`TimelineKind` 标签、详情、时间），记录换肤、还原、备份与状态变更，最多保留 200 条 |
+| **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、Hook 位点（卡面入口位点 M0 探针）、自动化（隐私素卡 / 新卡自动套肤 / 自愈巡检）、数据（导出配置备份 / 还原全部原图并卸载，带确认弹窗） |
+
+**外观与配色**（`StyleBottomSheet`）：设计语言（`ApkUiStyle`：COUI / MIUIX / Mochi / Material）、深浅色（`ColorMode`）、磨砂悬浮底栏、`StyleColorPicker` 主题主色、恢复默认外观（COUI + 跟随系统）。外观设置由 `AppearancePrefs` 持久化，默认即 COUI。
+
+**反馈**：操作结果统一经 `ToastHost` 提示；结论、检查项与卡片状态使用语义 `StatusTag`（`StatusLevel.OK / INFO / WARN`）。
+
+---
+
+## 可选功能
+
+### 隐私素卡
+
+「卡片」页「一键隐私素卡」或「设置 → 自动化 → 隐私素卡模式」把 `globalMode` 切到 `privacy`，`ArtworkResponder` 在单卡映射之前直接返回 `artworks/__privacy.png`（`#262A32` 纯色），所有卡面统一为无徽标、无卡名的素卡；再次切换回 `normal` 即恢复原映射。
+
+> `demo` 模式（`#1E3A5F` 底色 + `DEMO` 字样）已实现于协调器与决策层，界面暂只暴露 `privacy`。
+
+### 批量套用与还原
+
+- **批量套用内置设计**：对 `seen.json` 去重后的全部卡片逐张执行 `apply()`，当前使用默认设计 `violet`；
+- **单卡还原**：「卡片」列表中「还原」会移除该卡的 `cards` 映射并重启 Wallet；
+- **还原全部原图**：「设置 → 数据」清空全部 `cards` 映射并把 `globalMode` 复位为 `normal`，设计定义保留以便重新启用。
+
+每次套用与还原都会写入本地时间线，并触发 `am force-stop` 让 Wallet 下次冷启动时重新加载卡面。
+
+### M0 位点编辑器
+
+入口在「状态 → 配置 Hook 位点」与「设置 → 卡面入口位点（M0 探针）」：
+
+- 已有位点列表：勾选启停、查看签名摘要（方法名、参数类型、`replaceMode#urlArgIndex`）、删除；
+- 新增位点：完整类名、方法名、参数类型（逗号分隔，可留空）、URL 参数下标（校验非负整数）、替换方式（`arg` / `result`）；
+- 「保存并重启 Wallet」写入 `config.json` 的 `hookSignatures` 并 `force-stop` Wallet，下次注入按新位点安装。
+
+定位方法见 [`docs/M0-探针指南.md`](docs/M0-探针指南.md)。
+
+### 配置快照与 OneShot 兼容出口
+
+- **配置快照**：「设置 → 数据 → 导出配置备份」把当前 `config.json` 的 JSON 快照写入时间线事件（当前不写文件，文件导出在 M1 接入）；
+- **OneShot 兼容出口**：`OneShotExporter` 面向临时 root 单次导出场景，原地覆写 `cache/image_manager_disk_cache/<sha256(url)>.0`，首次覆写前把原文件备份到 `/data/adb/walletcanvas/originals/`，并保持 inode、uid/gid、mode 与 SELinux 标签不变。这是全项目唯一显式写 Glide 缓存的位置，当前未接入界面入口（M2 接入）。
+
+---
+
+## 兼容性与降级设计
+
+- **不硬编码混淆名**：Hook 位点完全由配置驱动；类或方法缺失只跳过该位点并记录原因，不影响其他位点，也不改变 Wallet 原行为；
+- **失败不抛给宿主**：安装流程与每个位点的安装均以 `runCatching` 包裹；`resolve()` 的每一层判断失败都返回 `null` 放行原 URL；
+- **异步安装**：Hook 安装在单线程守护 executor 中执行，`status.json` 先写 `loading` 再异步更新，不阻塞 Wallet 冷启动；
+- **确定性文件名**：App 合成与 Hook 查找使用同一哈希公式 `sha256("$designId:${updatedAt}")`，Hook 进程无需读取位图或设计参数；
+- **原图不被破坏**：主路径不修改 Wallet 缓存；`OneShotExporter` 覆写前先备份原文件并恢复文件属性；
+- **可回滚**：单卡还原、还原全部原图、位点删除都只改 `config.json` 并重启 Wallet；卸载模块后 Wallet 回到原始 URL 加载。
+
+当前版本的已知边界：
+
+- **M0 阶段需要手动配置位点**：自动位点发现（稳定反射 + DexKit 结构定位）尚未实现，需按 [M0 探针指南](docs/M0-探针指南.md) 为每个 Wallet 版本定位入口；
+- **上下文判定为启发式**：`list` / `tap` 由声明类名关键字推断，不保证覆盖所有版本；
+- **App 编译路径尚未传入原卡位图**：`ArtworkComposer` 已支持 `original` alpha mask，但 `ArtworkCoordinator.compile()` 当前传 `null`，圆角裁切依赖 Wallet 自身渲染；
+- **图层渲染为骨架**：`LayerSpec` 目前绘制占位圆角块，照片编辑器与真实图层素材尚未接入；
+- **部分设置项为预留开关**：「新卡自动套肤」「自愈巡检」当前只持久化偏好，尚未接入 Hook 或后台行为；
+- **配置备份仅写入时间线**：尚未导出为文件；
+- **`OneShotExporter` 未接入界面**：仅作为工程内兼容出口存在。
+
+---
+
+## 工程与质量
+
+| 项 | 现状 |
+|---|---|
+| 单元测试 | 1 个 JVM 测试类 `ArtworkKeysTest`（2 个用例）：SHA-256 标准向量、不同卡面 URL 的摘要区分 |
+| 静态检查 | CI 运行 `lintDebug`，当前 0 error / 0 warning |
+| 体积 | R8 + `shrinkResources` 后 Release APK 约 **4.6 MB**（keep 规则只保留 `XposedMain`、`libxposed.**`、`hook.**`） |
+| 产物断言 | CI 在签名前校验 APK 含 `META-INF/xposed/{java_init.list,module.prop,scope.list}` 且 dex 中存在 `com/uuapi/walletcanvas/XposedMain`，防止 R8 裁剪导致「装上但没有任何 Hook」 |
+| 版本号 | 根目录 [`VERSION`](VERSION) 为人工基准：CI 取最新 tag 的版本，`VERSION` 更新则直接使用，否则自动 patch +1；`versionCode` 取最新 tag 的 code + 1；通过 `-PwalletcanvasVersionCode` / `-PwalletcanvasVersionName` 传入 Gradle，本地构建回退 `1` / `dev-local`；release tag 为 `<versionCode>-<versionName>` |
+| 签名 | CI 用 [`uuapi/apkautosign@v1`](https://github.com/uuapi/apkautosign)，密钥只存在于 runner 临时目录；`SIGNING_CERT_SHA256` 指纹不符直接失败 |
+| 发布说明 | `generate_release_notes: true`，按 commit 自动生成；同时上传 `mapping.txt` 与 `SIGNING_INFO.txt` |
+| 代码规模 | 主源码 18 个 Kotlin/Java 文件、约 2200 行，按 `core` / `hook` / `oneshot` / `ui` 分层 |
+
+---
+
+## 构建
+
+| 依赖 | 版本 |
+|---|---|
+| JDK | 21（CI 与本仓库验证使用） |
+| Android SDK | platform **37.2**（`platforms;android-37.2`）· build-tools **37.0.0** · minSdk 31 / targetSdk 36 |
+| Gradle | 9.7.1（wrapper 自带） |
+| AGP / Kotlin | 9.1.0 / 2.4.20（AGP 9 内置 Kotlin，另加 Compose compiler 插件） |
+| Compose | BOM 2026.09.00 · Material3 1.5.0 · activity-compose 1.13.0 · lifecycle 2.10.0 |
+| ApkUiKit | `com.github.uuapi:apkuikit` 0.12.1（JitPack） |
+| libxposed | `api` 102.0.0（compileOnly）· `interface` / `service` 102.0.0 |
 
 ```bash
-# 单元测试 + Lint + Debug/Release 构建
+./gradlew assembleDebug                              # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease                            # 同签名 Release 包
+./gradlew testDebugUnitTest lintDebug                # 本地跑一遍 CI 的检查
 ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease --offline --no-daemon
 ```
 
-| 工具链 | 版本 |
+**签名**：本地构建时在项目根放一个 `keystore.properties`（已 gitignore）：
+
+```properties
+storeFile=C:/Users/<你的用户名>/.android-keys/personal.keystore
+storePassword=…
+keyAlias=personal
+keyPassword=…
+```
+
+存在时 Debug / Release 均以该密钥签名；不存在时 Release 产物为 unsigned，由 CI 签名。
+
+CI 通过 `uuapi/apkautosign@v1` 签名，密钥来自仓库 Secrets：
+
+| Secret / 变量 | 内容 |
 |---|---|
-| JDK | 21 |
-| Gradle | 9.7.1 |
-| Android Gradle Plugin | 9.1.0 |
-| Kotlin | 2.4.20 |
-| compileSdk / targetSdk / minSdk | 37.2 / 36 / 31 |
-| Compose BOM | 2026.09.00 |
-| ApkUiKit | 0.12.1 |
+| `AUTOSIGN_KEYSTORE_BASE64` | keystore 的 Base64 |
+| `AUTOSIGN_KEYSTORE_PASSWORD` | 密钥库密码 |
+| `AUTOSIGN_KEY_ALIAS` | `personal` |
+| `AUTOSIGN_KEY_PASSWORD` | 密钥密码 |
+| `SIGNING_CERT_SHA256`（变量） | 产物指纹强制校验，不符即失败 |
 
-本地构建默认使用调试签名；如根目录存在 `keystore.properties`，Debug 与 Release 均会使用其中配置的签名。CI 签名由 [`uuapi/apkautosign@v1`](https://github.com/uuapi/apkautosign) 完成，并通过 `expected-cert-sha256` 强校验证书指纹。
+证书：`CN=uuapi Personal Android Signing, O=uuapi`
+SHA-256：`BC:92:25:AC:F2:31:79:C2:E5:A5:CA:96:79:83:CD:6D:59:57:A9:85:26:CC:C3:CD:19:56:46:81:EC:FD:B6:1C`
 
 ---
 
-## 持续集成与签名
+## 发布到 LSPosed 仓库
 
-工作流定义于 [`.github/workflows/android.yml`](.github/workflows/android.yml)，流程如下：
+LSPosed 管理器的「仓库」页读的是 `modules.lsposed.org`，背后是**一个模块一个 GitHub 仓库**：`Xposed-Modules-Repo/<applicationId>`。本模块的 applicationId 是 `io.github.uuapi.walletcanvas`，对应仓库为 <https://github.com/Xposed-Modules-Repo/io.github.uuapi.walletcanvas>。
 
-1. 安装 JDK 21 与 Android SDK 37.2 / Build-Tools 37.0.0；
-2. 依据 `VERSION` 与历史 tag 计算 `versionCode` / `versionName`；
-3. 运行单元测试与 Lint；
-4. 构建 Release APK；
-5. **入口断言**：校验 APK 保留 `META-INF/xposed/{java_init.list,module.prop,scope.list}`，且 dex 中存在 `com/uuapi/walletcanvas/XposedMain`，防止 R8 裁剪导致「安装后无任何 Hook」；
-6. 使用个人 keystore 签名并核对证书指纹；
-7. 发布 GitHub Release 并上传签名 APK、`mapping.txt` 与签名信息。
+**版本规则**：
 
-### 仓库配置
+- 面向用户的版本号以仓库根目录 [`VERSION`](VERSION) 为基准（语义化版本，如 `0.1.0`）：`VERSION` 比最新 release 新时直接使用（手动升 minor / major 改这里），否则 CI 自动在最新 release 的 patch 上 +1；
+- `versionCode` 取既有 release tag 中最大 `<code>-*` 的 code + 1；release tag 保持 LSPosed 要求的 `<versionCode>-<versionName>`（如 `1-0.1.0`），资产为同一份已签名 APK；
+- 仅 `app/src/**`、`app/build.gradle`、`gradle.properties`、`VERSION` 等改动会触发构建；纯文档改动被 `paths-ignore` 跳过，需要发版时可手动 `workflow_dispatch`。
 
-| 类型 | 名称 | 说明 |
+**上架步骤**：
+
+1. 在 <https://modules.lsposed.org/submission> 提交 `[submission] io.github.uuapi.walletcanvas` 并接受维护者邀请，创建 `Xposed-Modules-Repo/io.github.uuapi.walletcanvas`；
+2. 目标仓库需满足：description 非空（模块显示名）、有 `SUMMARY` 与 `README.md`、至少一个带 APK 的合规 tag release；
+3. 在 `uuapi/fcmfix` 的 `mirror/modules.txt` 追加 `uuapi/WalletCanvas io.github.uuapi.walletcanvas`，并补充 `mirror/descriptions/io.github.uuapi.walletcanvas.txt`，由中心镜像流水线同步 Release 与描述。
+
+> 当前账号对 `Xposed-Modules-Repo` 组织仅有 maintain 权限，无法自行建仓，需先完成第 1 步的提交。
+
+---
+
+## 卸载与还原
+
+本模块不修改系统设置、不写开机脚本、不挂载任何分区，卸载后不留下系统级改动：
+
+| 改动 | 卸载后怎么处理 |
+|---|---|
+| **卡面映射与全局模式**（`config.json`） | Hook 随模块卸载停止加载，Wallet 回到原始 URL 加载。建议卸载前先在「设置 → 数据 → 还原全部原图」清空映射 |
+| **共享桥文件**（Wallet 私有目录 `files/walletcanvas/`） | 卸载后不再被读取；残留的 `config.json` / `seen.json` / `status.json` / `artworks/` 可随清除 Wallet 数据一起移除，或用 root 删除 |
+| **Hook** | 随模块卸载停止加载，无需额外还原 |
+| **系统设置 / 开机脚本 / hosts / 挂载** | 无：本模块不触碰这些位置 |
+
+> 还原不必等到卸载：「卡片」页单卡「还原」与「设置 → 数据 → 还原全部原图」都只改 `config.json` 并重启 Wallet，随时可逆。
+
+---
+
+## 安装
+
+1. 确认设备具备 **Root**、**LSPosed（libxposed API 102）** 与 Google Wallet（`com.google.android.apps.walletnfcrel`）；
+2. 从 [Releases](https://github.com/uuapi/WalletCanvas/releases) 下载已签名 APK 并安装；
+3. 在 LSPosed 中启用 WalletCanvas，作用域**只勾选 Google Wallet**，重启 Google Wallet；
+4. 打开 WalletCanvas →「状态」→「配置 Hook 位点」，按 [M0 探针指南](docs/M0-探针指南.md) 填写当前 Wallet 版本的卡面 URL 入口，点「保存并重启 Wallet」；
+5. 打开一次 Google Wallet 浏览卡片列表，回到 WalletCanvas「卡片」页确认出现已识别 URL，再选择设计套用。
+
+> 本模块使用独立签名 `CN=uuapi Personal Android Signing`。若设备上装过其他签名或包名的同族模块，请先卸载旧版；两个卡面模块同时启用可能对同一批卡面 URL 各做一次替换。
+
+---
+
+## 排障
+
+先看「状态」页：结论卡会直接给出 `status.json` 的 `state` 与最近一次 `message`，2×2 指标与检查项逐项列出 Root、注入、位点与 Wallet 版本。命令行辅助：
+
+```bash
+# 模块与 Hook 日志
+adb logcat -d | grep -E "WalletCanvas|walletcanvas"
+
+# 注入状态（state / hookSites / message）
+adb shell su -c 'cat /data/data/com.google.android.apps.walletnfcrel/files/walletcanvas/status.json'
+
+# 最近捕获的卡面 URL
+adb shell su -c 'tail -5 /data/data/com.google.android.apps.walletnfcrel/files/walletcanvas/seen.json'
+
+# 已生成的卡面图片
+adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/walletcanvas/artworks'
+```
+
+| 现象 | 大概率原因 | 怎么确认 / 处理 |
 |---|---|---|
-| Secret | `AUTOSIGN_KEYSTORE_BASE64` | 签名 keystore 的 Base64 内容 |
-| Secret | `AUTOSIGN_KEYSTORE_PASSWORD` | keystore 密码 |
-| Secret | `AUTOSIGN_KEY_ALIAS` | 签名别名 |
-| Secret | `AUTOSIGN_KEY_PASSWORD` | key 密码 |
-| Variable | `SIGNING_CERT_SHA256` | 期望的签名证书 SHA-256，用于校验 Secrets 是否正确 |
+| 状态页结论卡显示「尚未收到 Hook 进程状态」 | 模块未启用、作用域未勾选、Wallet 未重启，或 Wallet 尚未启动过 | 检查 LSPosed 作用域与启用状态，强行停止 Google Wallet 后重新打开，再点「重新检测」 |
+| 状态页显示「未能挂载卡面入口，请检查 M0 位点配置」 | `hookSignatures` 为空，或类名 / 方法名 / 参数类型与当前版本不一致 | 看 `status.json` 的 `message` 与「挂载点」数值；按 [M0 探针指南](docs/M0-探针指南.md) 重新定位位点 |
+| 状态页「挂载点」大于 0，但「卡片」页没有 URL | 位点命中了方法，但不是实际加载卡面 URL 的调用点 | 找更靠近图片加载库（Glide / Coil）调用的入口，加入位点列表后保存 |
+| 「卡片」页有 URL，套用后卡面不变 | 映射未写入、图片未生成，或 Wallet 未重启 | 检查 `config.json` 的 `cards` 与 `artworks/` 下对应 PNG；确认 root 可用后重新套用一次 |
+| 保存设计 / 套用提示写入失败 | 无 root，或 `su` 被拒绝 | 状态页「ROOT」指标应为「可用」；检查 Magisk / KernelSU 授权 |
+| Wallet 更新后失效 | 新版本混淆名变化 | 只需在「配置 Hook 位点」更新位点，无需重装模块 |
+| 隐私素卡没有覆盖全部卡片 | `artworks/__privacy.png` 尚未生成或写入失败 | 切换一次「隐私素卡模式」触发重新生成，再检查 `artworks/` 目录 |
+| 状态页一直显示 `loading` | 注入线程异常或 Wallet 在安装期间被杀 | 重启 Wallet 再看 `status.json`；若仍为 `loading`，检查 logcat 中 `WalletCanvas` 标签 |
 
 ---
 
-## 版本与发布
+## 与参考项目对比
 
-- 版本号单一来源为仓库根目录的 [`VERSION`](VERSION)（语义化版本）。
-- Release tag 采用 `<versionCode>-<versionName>` 格式（例如 `1-0.1.0`），符合 LSPosed 模块仓库的抓取规范。
-- 变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。
-
----
-
-## 已知限制与排错
-
-| 现象 | 原因 | 处理方式 |
-|---|---|---|
-| 状态页显示「未挂载」 | 未配置 Hook 位点，或位点与当前 Wallet 版本不匹配 | 按 [M0 探针指南](docs/M0-探针指南.md) 重新定位并保存位点 |
-| 状态页显示「未收到进程状态」 | 模块未启用、作用域未勾选或 Wallet 未重启 | 检查 LSPosed 作用域并强行停止 Google Wallet 后重新打开 |
-| 「卡片」页为空 | 尚未在 Wallet 中浏览卡片，或 Hook 未生效 | 打开 Wallet 浏览卡片列表，回到状态页确认已挂载位点数量 |
-| 套用后卡面未变化 | Wallet 图片缓存未失效 | 在卡片页重新保存以触发重启 Wallet，或清除 Wallet 缓存后重试 |
-| 保存设计提示写入失败 | 未授予 root 或 Wallet 目录不可写 | 确认 Root 可用，并检查 `/data/data/com.google.android.apps.walletnfcrel/files/walletcanvas/` 权限 |
+| | [gwallet-cardart](https://github.com/andyching168/gwallet-cardart) | [ZetaCard](https://github.com/hxfuxyy/ZetaCard) | **WalletCanvas** |
+|---|---|---|---|
+| 工作层 | Glide 磁盘缓存覆写（`inotifyd` + journal） | 渲染层 Hook | **URL 加载入口 Hook** |
+| Root | 必需（常驻 / 临时） | 不需要 | App 侧需要（写桥文件、重启 Wallet）；Hook 进程本身不需要 |
+| 卡面来源 | 预写缓存文件 | 渲染替换 | `https://…` → `file://…/artworks/<hash>.png` |
+| 位点适配 | 固定缓存路径 | 自适应发现 | **配置驱动（M0 手动配置）** |
+| 内置设计 | — | 6 套 + 照片编辑器 | **6 套内置渐变模板** |
+| 列表 / 刷卡双卡面 | — | — | 数据结构与决策已支持（`listDesignId` / `tapDesignId`），界面在 M1 暴露 |
+| 一键隐私素卡 | — | — | **✓** |
+| 备份 | — | ZIP | 时间线快照（文件导出在 M1） |
+| 界面 | 临时 root 单次版 App | 应用内界面 | **ApkUiKit 0.12.1 四页签（默认 COUI）** |
+| 框架 API | — | LSPosed | **libxposed API 102** |
+| 许可 | MIT | — | GPL-3.0 |
 
 ---
 
 ## 路线图
 
-- [x] **M0**：libxposed API 102 模块骨架、配置驱动 Hook、四文件桥、四页签 UI、CI 自动发版
-- [ ] **M1**：稳定反射 + 结构定位的自动位点发现，减少手动配置
-- [ ] **M2**：照片编辑器与卡名叠加，完善 `DesignSpec` 图层体系
-- [ ] **M3**：差异化能力（F1–F9 / U1–U6）：列表与刷卡双卡面、品牌基因保留换肤、新卡自动换肤、场景化自动换肤等
+- [x] **M0（当前 0.1.0）**：libxposed API 102 模块骨架、配置驱动 Hook、四文件桥、唯一决策点与写入口、图像合成骨架、6 套内置设计、隐私素卡、四页签 UI、M0 位点编辑器、CI 自动发版
+- [ ] **M1**：稳定反射 + DexKit 结构定位的自动位点发现；原卡位图接入合成（alpha mask 生效）；照片 / 图层编辑器；配置备份导出为文件；接入「新卡自动套肤」与「自愈巡检」
+- [ ] **M2**：`OneShotExporter` 界面入口；列表 / 刷卡双卡面在界面暴露
+- [ ] **M3**：差异化能力（F1–F9 / U1–U6）：品牌基因保留换肤、新卡自动入包换肤、场景化自动换肤、相似卡防混淆等
 
-详细规划与优先级见 [`docs/实现文档.md`](docs/实现文档.md)。
+详细规划与效果级去重决策表见 [`docs/实现文档.md`](docs/实现文档.md)。
 
 ---
 
-## 贡献
+## 参考引用
 
-欢迎提交 Issue 与 Pull Request：
-
-- 提交缺陷前请先阅读 [M0 探针指南](docs/M0-探针指南.md)，并在 Issue 中附上模块版本、Wallet 版本、Android 版本与状态页诊断信息；
-- 代码需通过 `./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease`；
-- 新增 Hook 逻辑应保持「配置驱动、不硬编码混淆名」的原则，并同步更新文档。
+1. **andyching168/gwallet-cardart**（MIT）— Glide 磁盘缓存覆写、`sha256(artUrl)` 缓存键、一次性导出与原卡圆角 / 透明区保留思路。<https://github.com/andyching168/gwallet-cardart>
+2. **hxfuxyy/ZetaCard** — LSPosed 渲染层 Hook、自适应位点发现、6 套内置设计与照片编辑器的用户可见效果参考。<https://github.com/hxfuxyy/ZetaCard>
+3. **libxposed 现代 API** — 模块基于 `io.github.libxposed:api` 102。<https://github.com/libxposed/api> · <https://github.com/libxposed/service>
+4. **LSPosed** — 运行容器与模块管理。<https://github.com/LSPosed/LSPosed>
+5. **uuapi/ApkUiKit**（GPL-3.0）— COUI / MIUIX / Mochi / Material 四皮肤与界面组件。<https://github.com/uuapi/apkuikit>
+6. **uuapi/apkautosign**（MIT）— CI 自动签名与证书指纹校验。<https://github.com/uuapi/apkautosign>
+7. **uuapi/fcmfix** — 四页签信息架构、`VERSION` + tag 发版规则与 libxposed API 102 工程范式。<https://github.com/uuapi/fcmfix>
 
 ---
 
 ## 致谢与许可
 
-- [`andyching168/gwallet-cardart`](https://github.com/andyching168/gwallet-cardart)（MIT）：Glide 缓存覆写与一次性导出思路、原卡圆角与透明区保留方案。
-- [`hxfuxyy/ZetaCard`](https://github.com/hxfuxyy/ZetaCard)：LSPosed 渲染层 Hook 思路与 6 套内置设计的用户可见效果参考。
-- [`uuapi/ApkUiKit`](https://github.com/uuapi/apkuikit)（GPL-3.0）：四皮肤主题与界面组件。
-- [`uuapi/apkautosign`](https://github.com/uuapi/apkautosign)（MIT）：CI 自动签名。
-- [`uuapi/fcmfix`](https://github.com/uuapi/fcmfix)：四页签信息架构与 libxposed API 102 工程范式。
-
-本项目采用 **GPL-3.0** 许可（因链接 GPL-3.0 的 ApkUiKit），详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
-
-### 提交到 LSPosed 模块仓库
-
-CI 发布的 tag 遵循 `<versionCode>-<versionName>` 规范，满足 LSPosed 仓库抓取要求：
-
-1. 在 <https://modules.lsposed.org/submission> 提交 `[submission] io.github.uuapi.walletcanvas`，并接受维护者邀请以创建 `Xposed-Modules-Repo/io.github.uuapi.walletcanvas`；
-2. 在 `uuapi/fcmfix` 的 `mirror/modules.txt` 中追加 `uuapi/WalletCanvas io.github.uuapi.walletcanvas`，并补充 `mirror/descriptions/io.github.uuapi.walletcanvas.txt`，由中心镜像流水线自动同步 Release 与描述。
+- [andyching168](https://github.com/andyching168) 的 `gwallet-cardart` 与 [hxfuxyy](https://github.com/hxfuxyy) 的 `ZetaCard` 是本项目的功能并集来源与主要设计参考，深表感谢；
+- 界面基于 [uuapi/ApkUiKit](https://github.com/uuapi/apkuikit)，本项目因此以 **[GPL-3.0](LICENSE)** 分发，第三方组件见 [NOTICE](NOTICE)；
+- Google Wallet 是 Google LLC 的商标，本项目与 Google 无关联、未获其认可或赞助；
+- 分支维护：[uuapi/WalletCanvas](https://github.com/uuapi/WalletCanvas)。
