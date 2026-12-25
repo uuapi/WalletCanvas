@@ -27,7 +27,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int) {
+fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int, onRefresh: () -> Unit) {
     item(key = "timeline") {
         val events = stateStore.events()
         // Formatting is delegated to a non-composable helper to avoid non-observable locale reads.
@@ -40,7 +40,10 @@ fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int) {
                 icon = R.drawable.ic_wc_delete,
                 title = "清空本地时间线",
                 summary = "仅清除本应用记录，不影响卡面设计",
-                onClick = { stateStore.clearTimeline() },
+                onClick = {
+                    stateStore.clearTimeline()
+                    onRefresh()
+                },
             )
         }
         Spacer(Modifier.height(16.dp))

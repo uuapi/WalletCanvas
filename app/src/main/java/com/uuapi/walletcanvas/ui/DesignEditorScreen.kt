@@ -150,6 +150,9 @@ fun DesignEditorScreen(
     var pendingUndo by remember { mutableStateOf<EditorSnapshot?>(null) }
     var favorites by remember { mutableStateOf(stateStore.favoriteTemplates) }
     var recent by remember { mutableStateOf(stateStore.recentTemplates) }
+    // One design id per editor session: pressing "保存并应用" repeatedly updates the same
+    // design instead of piling up a new custom_<timestamp> entry on every tap.
+    val draftId = remember { "custom_${System.currentTimeMillis()}" }
 
     fun snapshot(): EditorSnapshot = EditorSnapshot(
         templateId, photoPath, brightness, shade, showName, cardName, accent,
@@ -836,7 +839,7 @@ fun DesignEditorScreen(
                     onClick = {
                         if (busy) return@StyleButton
                         busy = true
-                        val spec = currentSpec("custom_${System.currentTimeMillis()}", System.currentTimeMillis())
+                        val spec = currentSpec(draftId, System.currentTimeMillis())
                         scope.launch {
                             val result = withContext(Dispatchers.IO) {
                                 runCatching { coordinator.saveAndApply(cardKey, spec, slot) }

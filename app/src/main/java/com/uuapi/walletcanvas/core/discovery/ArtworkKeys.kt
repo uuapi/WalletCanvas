@@ -58,6 +58,24 @@ object ArtworkKeys {
     /** Card kind guess based on URL keywords; used for type labels and template suggestions. */
     fun kindOf(url: String): CardKind = guessKind(url)
 
+    private val IMAGE_EXTENSIONS = listOf(".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif", ".heic")
+    private val IMAGE_HOSTS = listOf("googleusercontent.com", "ggpht.com")
+
+    /**
+     * Heuristic used to keep seen.json focused on card artwork. Passive observe sites see every
+     * http URL Wallet parses (analytics, icons, legal pages); recording all of them would evict
+     * real cards from the 300-line window and clutter the card list. Image files and Google's
+     * image CDNs pass; anything the user already mapped is always accepted separately.
+     */
+    fun isLikelyArtworkUrl(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        val base = lower.substringBefore('?').substringBefore('#')
+        if (IMAGE_EXTENSIONS.any { base.endsWith(it) }) return true
+        val host = base.substringAfter("://").substringBefore('/').substringBefore(':')
+        return IMAGE_HOSTS.any { host == it || host.endsWith(".$it") }
+    }
+
     private fun guessKind(url: String): CardKind = when {
         url.contains("transit", true) || url.contains("ipass", true) || url.contains("octopus", true) -> CardKind.TRANSIT
         url.contains("ticket", true) || url.contains("boarding", true) || url.contains("event", true) -> CardKind.PASS

@@ -82,10 +82,11 @@ class ArtworkCoordinator(
         )
         val next = config.copy(cards = config.cards + (cardKey to nextDesign))
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入映射失败")
+        healLocked(next)
         autoBackup(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.APPLY, "已应用设计「${spec.name}」", "卡片 $cardKey · $slot")
-        ApplyResult(true, "已应用，正在重启 Wallet", nextDesign.revision)
+        ApplyResult(true, "已应用，重新打开 Wallet 后生效", nextDesign.revision)
     }
 
     /** Reverts the card to the previous slot mapping recorded in [CardDesign.history]. */
@@ -102,9 +103,11 @@ class ArtworkCoordinator(
         )
         val next = config.copy(cards = config.cards + (cardKey to updated))
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入映射失败")
+        // The restored design's artwork may have been pruned after it was replaced; republish.
+        healLocked(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.RESTORE, "已回退到上一个设计", cardKey)
-        ApplyResult(true, "已回退并重启 Wallet")
+        ApplyResult(true, "已回退，重新打开 Wallet 后生效")
     }
 
     /** Sets a free-form label on a card mapping (used for search and grouping). */
@@ -121,12 +124,10 @@ class ArtworkCoordinator(
         val config = bridge.readConfig()
         val card = config.cards[cardKey]
             ?: return ApplyResult(false, "请先为该卡片套用一次设计")
-        if (hidden) {
-            val path = "${RootShell.BRIDGE_DIR}/artworks/__privacy.png"
-            if (!bridge.existsAbsolute(path)) writeSpecialArtwork("privacy", config.privacyColor)
-        }
         val next = config.copy(cards = config.cards + (cardKey to card.copy(hidden = hidden)))
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        // Generates __privacy.png when it is missing/broken (and prunes it once no card is hidden).
+        healLocked(next)
         state.addEvent(TimelineKind.STATUS, if (hidden) "已隐藏卡片" else "已取消隐藏卡片", cardKey)
         ApplyResult(true, if (hidden) "此卡已切换为隐私素卡" else "此卡已恢复显示")
     }
@@ -165,7 +166,7 @@ class ArtworkCoordinator(
         if (enabled) publishIfMissing(ensured.first)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, if (enabled) "已开启充电中换肤" else "已关闭充电中换肤")
-        ApplyResult(true, if (enabled) "已开启充电中换肤，正在重启 Wallet" else "已关闭充电中换肤，正在重启 Wallet")
+        ApplyResult(true, if (enabled) "已开启充电中换肤，重新打开 Wallet 后生效" else "已关闭充电中换肤，重新打开 Wallet 后生效")
     }
 
     /** Enables the `low_battery` rule: below 20% battery, cards use the built-in carbon design. */
@@ -179,7 +180,7 @@ class ArtworkCoordinator(
         if (enabled) publishIfMissing(ensured.first)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, if (enabled) "已开启低电量换肤" else "已关闭低电量换肤")
-        ApplyResult(true, if (enabled) "已开启低电量换肤，正在重启 Wallet" else "已关闭低电量换肤，正在重启 Wallet")
+        ApplyResult(true, if (enabled) "已开启低电量换肤，重新打开 Wallet 后生效" else "已关闭低电量换肤，重新打开 Wallet 后生效")
     }
 
     /** Renames a saved design. */
@@ -212,6 +213,7 @@ class ArtworkCoordinator(
         }
         val next = config.copy(designs = config.designs - designId, cards = updatedCards)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        healLocked(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, "已删除设计", designId)
         ApplyResult(true, "已删除设计并清理映射")
@@ -278,6 +280,7 @@ class ArtworkCoordinator(
         val config = bridge.readConfig()
         val next = config.copy(cards = config.cards - cardKey)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入映射失败")
+        healLocked(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.RESTORE, "已还原卡片原图", cardKey)
         ApplyResult(true, "已还原原图")
@@ -297,6 +300,7 @@ class ArtworkCoordinator(
             autoSkinNewCards = false,
         )
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        healLocked(next)
         state.privacyMode = false
         state.autoSkinNewCards = false
         RootShell.forceStopWallet()
@@ -306,8 +310,10 @@ class ArtworkCoordinator(
 
     fun setGlobalMode(mode: String): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
-        if (mode == "privacy" || mode == "demo") writeSpecialArtwork(mode, config.privacyColor)
-        if (!bridge.writeConfig(config.copy(globalMode = mode))) return ApplyResult(false, "写入失败")
+        val next = config.copy(globalMode = mode)
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入失败")
+        // Publishes the special artwork for privacy/demo and prunes the one no longer used.
+        healLocked(next)
         state.privacyMode = mode == "privacy"
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, "全局模式切换为 $mode")
@@ -321,7 +327,7 @@ class ArtworkCoordinator(
         }
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, "已更新卡面入口位点", "${signatures.count { it.enabled }} 个启用")
-        ApplyResult(true, "已保存位点并重启 Wallet")
+        ApplyResult(true, "已保存位点，重新打开 Wallet 后生效")
     }
 
     /** Toggles the experimental Glide/Coil auto-detection hook; takes effect after Wallet restarts. */
@@ -335,7 +341,7 @@ class ArtworkCoordinator(
             TimelineKind.STATUS,
             if (enabled) "已开启自动图片加载入口探测" else "已关闭自动图片加载入口探测",
         )
-        ApplyResult(true, if (enabled) "已开启，正在重启 Wallet" else "已关闭，正在重启 Wallet")
+        ApplyResult(true, if (enabled) "已开启，重新打开 Wallet 后生效" else "已关闭，重新打开 Wallet 后生效")
     }
 
     /**
@@ -358,7 +364,7 @@ class ArtworkCoordinator(
             TimelineKind.STATUS,
             if (enabled) "已开启新卡自动套肤" else "已关闭新卡自动套肤",
         )
-        ApplyResult(true, if (enabled) "已开启，正在重启 Wallet" else "已关闭，正在重启 Wallet")
+        ApplyResult(true, if (enabled) "已开启，重新打开 Wallet 后生效" else "已关闭，重新打开 Wallet 后生效")
     }
 
     /**
@@ -382,20 +388,13 @@ class ArtworkCoordinator(
         if (!bridge.writeConfig(next)) {
             return ApplyResult(false, "写入配置失败，请检查 root 权限")
         }
-        if (enabled) {
-            designs[DARK_THEME_ID]?.let { theme ->
-                val hash = ArtworkKeys.artworkHash(theme.id, theme.updatedAt, null, theme.accentFromCard)
-                if (!bridge.existsAbsolute("${RootShell.BRIDGE_DIR}/artworks/$hash.png")) {
-                    publishArtwork(theme, null)
-                }
-            }
-        }
+        healLocked(next)
         RootShell.forceStopWallet()
         state.addEvent(
             TimelineKind.STATUS,
             if (enabled) "已开启深色自动换肤" else "已关闭深色自动换肤",
         )
-        ApplyResult(true, if (enabled) "已开启，正在重启 Wallet" else "已关闭，正在重启 Wallet")
+        ApplyResult(true, if (enabled) "已开启，重新打开 Wallet 后生效" else "已关闭，重新打开 Wallet 后生效")
     }
 
     /**
@@ -410,10 +409,12 @@ class ArtworkCoordinator(
     }
 
     /**
-     * Makes sure every artwork [config] references exists on disk, republishing missing ones from
-     * their DesignSpec: card mappings (hashed with the card key), rule themes (hashed like built-in
-     * designs, i.e. without a card key), built-in designs, and the privacy/demo special artwork.
-     * Caller must hold [lock]. Returns how many artworks were checked and how many were rewritten.
+     * Makes sure every artwork [config] references exists on disk as a valid PNG, republishing
+     * missing or broken ones from their DesignSpec: card mappings (hashed with the card key), rule
+     * themes (hashed like built-in designs, i.e. without a card key), built-in designs, and the
+     * privacy/demo special artwork. PNG files under artworks/ that nothing references are deleted.
+     * Caller must hold [lock]. Returns how many artworks were checked and how many were rewritten
+     * or pruned.
      */
     private fun healLocked(config: BridgeConfig): Pair<Int, Int> {
         val needed = linkedMapOf<String, Pair<DesignSpec, String?>>()
@@ -438,22 +439,42 @@ class ArtworkCoordinator(
             val hash = ArtworkKeys.artworkHash(spec.id, spec.updatedAt, null, spec.accentFromCard)
             if (!needed.containsKey(hash)) needed[hash] = spec to null
         }
+        val dir = "${RootShell.BRIDGE_DIR}/artworks"
         var checked = 0
         var fixed = 0
         needed.forEach { (hash, pair) ->
             checked++
-            if (!bridge.existsAbsolute("${RootShell.BRIDGE_DIR}/artworks/$hash.png")) {
+            // Validate the PNG signature, not just existence: a truncated file left behind by an
+            // interrupted write used to be trusted forever and show up as a broken card.
+            if (!bridge.isValidPngAbsolute("$dir/$hash.png")) {
                 if (publishArtwork(pair.first, pair.second)) fixed++
             }
         }
-        val mode = config.globalMode
-        if (mode == "privacy" || mode == "demo") {
-            val path = "${RootShell.BRIDGE_DIR}/artworks/__$mode.png"
-            if (!bridge.existsAbsolute(path)) {
-                writeSpecialArtwork(mode, config.privacyColor)
-                fixed++
+        // __privacy.png is used both by the global privacy mode and by individual hidden cards;
+        // __demo.png only by the demo mode.
+        val needPrivacy = config.globalMode == "privacy" || config.cards.values.any { it.hidden }
+        val needDemo = config.globalMode == "demo"
+        if (needPrivacy) {
+            checked++
+            if (!bridge.isValidPngAbsolute("$dir/__privacy.png")) {
+                if (writeSpecialArtwork("privacy", config.privacyColor)) fixed++
             }
         }
+        if (needDemo) {
+            checked++
+            if (!bridge.isValidPngAbsolute("$dir/__demo.png")) {
+                if (writeSpecialArtwork("demo", config.privacyColor)) fixed++
+            }
+        }
+        // Prune artwork files nothing references any more, so designs/artworks do not grow without
+        // bound when cards are re-skinned, restored or designs deleted. Temp files from atomic
+        // writes do not end in ".png" and are left alone.
+        val keep = needed.keys.mapTo(mutableSetOf()) { "$it.png" }
+        if (needPrivacy) keep += "__privacy.png"
+        if (needDemo) keep += "__demo.png"
+        bridge.listAbsolute(dir)
+            .filter { it.endsWith(".png") && it !in keep }
+            .forEach { name -> if (bridge.deleteAbsolute("$dir/$name")) fixed++ }
         return checked to fixed
     }
 
@@ -470,7 +491,7 @@ class ArtworkCoordinator(
         }
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, "已采用推荐位点", "${merged.size - existing.size} 个新增")
-        ApplyResult(true, "已添加 ${merged.size - existing.size} 个位点并重启 Wallet")
+        ApplyResult(true, "已添加 ${merged.size - existing.size} 个位点，重新打开 Wallet 后生效")
     }
 
     /** Replaces the whole bridge config (used by file-level backup import) and restarts Wallet. */
@@ -519,7 +540,7 @@ class ArtworkCoordinator(
         RootShell.forceStopWallet()
         val label = if (weekendOnly) "周末定时换肤（22:00–07:00）" else "定时换肤（22:00–07:00）"
         state.addEvent(TimelineKind.STATUS, if (enabled) "已开启$label" else "已关闭$label")
-        ApplyResult(true, if (enabled) "已开启$label，正在重启 Wallet" else "已关闭$label，正在重启 Wallet")
+        ApplyResult(true, if (enabled) "已开启$label，重新打开 Wallet 后生效" else "已关闭$label，重新打开 Wallet 后生效")
     }
 
     /**
@@ -544,7 +565,7 @@ class ArtworkCoordinator(
         if (enabled) themes.forEach { id -> next.designs[id]?.let { publishIfMissing(it) } }
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, if (enabled) "已开启每日轮换" else "已关闭每日轮换")
-        ApplyResult(true, if (enabled) "已开启每日轮换，正在重启 Wallet" else "已关闭每日轮换，正在重启 Wallet")
+        ApplyResult(true, if (enabled) "已开启每日轮换，重新打开 Wallet 后生效" else "已关闭每日轮换，重新打开 Wallet 后生效")
     }
 
     private fun ensureBuiltinDesign(
@@ -560,7 +581,7 @@ class ArtworkCoordinator(
 
     private fun publishIfMissing(spec: DesignSpec) {
         val hash = ArtworkKeys.artworkHash(spec.id, spec.updatedAt, null, spec.accentFromCard)
-        if (!bridge.existsAbsolute("${RootShell.BRIDGE_DIR}/artworks/$hash.png")) {
+        if (!bridge.isValidPngAbsolute("${RootShell.BRIDGE_DIR}/artworks/$hash.png")) {
             publishArtwork(spec, null)
         }
     }
@@ -576,12 +597,13 @@ class ArtworkCoordinator(
         val next = config.copy(privacyColor = color)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
         writeSpecialArtwork("privacy", color)
+        healLocked(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, "已更新隐私素卡颜色", "#%06X".format(color and 0xFFFFFF))
-        ApplyResult(true, "隐私素卡颜色已更新并重启 Wallet")
+        ApplyResult(true, "隐私素卡颜色已更新，重新打开 Wallet 后生效")
     }
 
-    private fun writeSpecialArtwork(mode: String, privacyColor: Int = 0) {
+    private fun writeSpecialArtwork(mode: String, privacyColor: Int = 0): Boolean {
         val bmp = Bitmap.createBitmap(
             ArtworkComposer.DEFAULT_WIDTH, ArtworkComposer.DEFAULT_HEIGHT, Bitmap.Config.ARGB_8888,
         )
@@ -604,7 +626,7 @@ class ArtworkCoordinator(
             bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
             out.toByteArray()
         }
-        bridge.writeArtworkRaw("__$mode.png", Base64.getEncoder().encodeToString(bytes))
+        return bridge.writeArtworkRaw("__$mode.png", Base64.getEncoder().encodeToString(bytes))
     }
 
     private fun publishArtwork(spec: DesignSpec, cardKey: String?): Boolean {

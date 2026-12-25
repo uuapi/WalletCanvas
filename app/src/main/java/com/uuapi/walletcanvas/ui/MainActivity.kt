@@ -24,12 +24,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +56,7 @@ import com.uuapi.apkuikit.rememberGlassLiquidState
 import com.uuapi.apkuikit.rememberToastHostState
 import com.uuapi.apkuikit.theme.ApkUiKitTheme
 import com.uuapi.apkuikit.theme.AppearanceSettings
+import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import com.uuapi.walletcanvas.core.state.StateStore
@@ -107,7 +113,15 @@ class MainActivity : ComponentActivity() {
         unlocked = savedInstanceState?.getBoolean(KEY_UNLOCKED) ?: false
         val stateStore = StateStore(this)
         applySecureFlag(stateStore)
-        if (stateStore.appLockEnabled && !unlocked && launchDeviceCredential()) return
+        if (stateStore.appLockEnabled && !unlocked) {
+            if (launchDeviceCredential()) return
+            // No secure lock screen (PIN / pattern / password / biometrics) is enrolled, so the
+            // device credential cannot be shown. Never fall through unlocked: close the app and
+            // say why instead of silently bypassing the lock.
+            Toast.makeText(this, "应用锁需要先设置锁屏密码或生物识别，当前无法验证，已退出", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         startApp()
     }
 
@@ -208,7 +222,11 @@ private fun WalletCanvasRoot(
     val toast = rememberToastHostState()
     val visibility = rememberBottomBarVisibility()
     val liquid = rememberGlassLiquidState()
-    val frosted = appearancePrefs.frostedBar && isRealTimeBlurAvailable()
+    // frostedBar lives in SharedPreferences (plain getter, not Compose state): mirror it locally
+    // so the switch and the glass bottom bar react on the very next frame.
+    var frostedBar by remember { mutableStateOf(appearancePrefs.frostedBar) }
+    val frosted = frostedBar && isRealTimeBlurAvailable()
+    val scope = rememberCoroutineScope()
 
     fun refresh() { revision++ }
 
@@ -219,7 +237,9 @@ private fun WalletCanvasRoot(
         }
     }
 
-    // Deep link: walletcanvas://recipe?data=<json> imports the recipe as a saved design.
+    // Deep link: walletcanvas://recipe?data=<json> is untrusted input from another app. Parse it
+    // and ask for confirmation first; the recipe is only saved after the user agrees.
+    var pendingRecipe by remember { mutableStateOf<DesignSpec?>(null) }
     LaunchedEffect(recipeJson) {
         val raw = recipeJson ?: return@LaunchedEffect
         val parsed = parseRecipe(raw)
@@ -227,17 +247,18 @@ private fun WalletCanvasRoot(
             toast.error("配方链接无效")
             return@LaunchedEffect
         }
-        val now = System.currentTimeMillis()
-        val saved = withContext(Dispatchers.IO) {
-            runCatching { coordinator.saveDesign(parsed.copy(id = "imported_$now", updatedAt = now)) }.getOrNull()
-        }
-        if (saved?.ok == true) {
-            toast.success("已导入配方，可在卡片页选择")
-            tab = 1
-        } else {
-            toast.error(saved?.message ?: "导入配方失败")
-        }
+        pendingRecipe = parsed
     }
+
+    val cardsUi = rememberCardsUi(
+        bridge = bridge,
+        coordinator = coordinator,
+        stateStore = stateStore,
+        revision = revision,
+        active = tab == 1,
+        toast = toast,
+        onRefresh = ::refresh,
+    )
 
     ApkUiKitTheme(appearance = appearance) {
         Box(
@@ -245,11 +266,13 @@ private fun WalletCanvasRoot(
                 .fillMaxSize()
                 .liquefiableBackdrop(if (frosted) liquid else null),
         ) {
-            PageColumn(Modifier.fillMaxSize()) {
+            // Android 15+ enforces edge-to-edge, so the page title would otherwise sit under the
+            // status bar clock. Older versions already inset the content and report zero insets.
+            PageColumn(Modifier.fillMaxSize().statusBarsPadding()) {
                 when (tab) {
                     0 -> StatusScreen(bridge, coordinator, stateStore, revision, ::refresh, toast, onOpenHookSettings = { tab = 3 })
-                    1 -> CardsScreen(bridge, coordinator, stateStore, revision, ::refresh, toast)
-                    2 -> TimelineScreen(stateStore, revision)
+                    1 -> CardsScreen(cardsUi)
+                    2 -> TimelineScreen(stateStore, revision, ::refresh)
                     3 -> SettingsScreen(
                         bridge, coordinator, stateStore, appearancePrefs, revision,
                         onOpenAppearance = { showAppearance = true }, toast, ::refresh,
@@ -257,6 +280,10 @@ private fun WalletCanvasRoot(
                     )
                 }
             }
+
+            // Sheets/editors live outside the lazy list so scrolling or recycling rows cannot
+            // dismiss them.
+            if (tab == 1) CardsOverlays(cardsUi)
 
             AnimatedVisibility(
                 visible = visibility.visible,
@@ -287,6 +314,11 @@ private fun WalletCanvasRoot(
                 appearance = appearance,
                 onAppearanceChange = onAppearanceChange,
                 appearancePrefs = appearancePrefs,
+                frostedBar = frostedBar,
+                onFrostedChange = {
+                    frostedBar = it
+                    appearancePrefs.frostedBar = it
+                },
                 onDismiss = { showAppearance = false },
             )
         }
@@ -318,6 +350,35 @@ private fun WalletCanvasRoot(
                     Spacer(Modifier.height(16.dp))
                 }
             }
+        }
+        pendingRecipe?.let { recipe ->
+            AlertDialog(
+                onDismissRequest = { pendingRecipe = null },
+                title = { Text("导入分享的配方？") },
+                text = {
+                    Text("来自外部链接的「${recipe.name}」将作为新设计保存到设计库，不会自动套用到任何卡片。请仅在确认来源可信时导入。")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingRecipe = null
+                        val now = System.currentTimeMillis()
+                        scope.launch {
+                            val saved = withContext(Dispatchers.IO) {
+                                runCatching { coordinator.saveDesign(recipe.copy(id = "imported_$now", updatedAt = now)) }.getOrNull()
+                            }
+                            if (saved?.ok == true) {
+                                toast.success("已导入配方，可在卡片页选择")
+                                tab = 1
+                            } else {
+                                toast.error(saved?.message ?: "导入配方失败")
+                            }
+                        }
+                    }) { Text("导入") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingRecipe = null }) { Text("取消") }
+                },
+            )
         }
     }
 }

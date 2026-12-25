@@ -14,6 +14,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+
 /** Single implementation of the four-file cross-process bridge (config / seen / status / artworks).
  *  Hook side uses LocalFs; app side uses RootFs. Neither side duplicates business logic. */
 class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BRIDGE_DIR) {
@@ -26,22 +28,35 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
         fun appendText(path: String, content: String): Boolean
         /** Cheap change token for cache invalidation; null when the file does not exist. */
         fun stamp(path: String): String?
+        /** True when the file exists and starts with the 8-byte PNG signature. */
+        fun isValidPng(path: String): Boolean
+        /** Entry names directly inside [dir]; empty when the directory does not exist. */
+        fun list(dir: String): List<String>
+        fun delete(path: String): Boolean
     }
 
     class LocalFs : Fs {
         override fun exists(path: String): Boolean = File(path).isFile
         override fun readText(path: String): String? = runCatching { File(path).readText(Charsets.UTF_8) }.getOrNull()
-        override fun writeText(path: String, content: String): Boolean = runCatching {
+
+        /** Writes via a temp file in the same directory + rename so readers never see a partial file. */
+        private fun writeAtomic(path: String, bytes: ByteArray): Boolean {
             val f = File(path)
             f.parentFile?.mkdirs()
-            f.writeText(content, Charsets.UTF_8)
-            true
+            val tmp = File(f.parentFile, "${f.name}.tmp.${System.nanoTime()}")
+            tmp.writeBytes(bytes)
+            if (tmp.renameTo(f)) return true
+            f.delete()
+            if (tmp.renameTo(f)) return true
+            tmp.delete()
+            return false
+        }
+
+        override fun writeText(path: String, content: String): Boolean = runCatching {
+            writeAtomic(path, content.toByteArray(Charsets.UTF_8))
         }.getOrDefault(false)
         override fun writeBase64(path: String, base64: String): Boolean = runCatching {
-            val f = File(path)
-            f.parentFile?.mkdirs()
-            f.writeBytes(java.util.Base64.getDecoder().decode(base64))
-            true
+            writeAtomic(path, java.util.Base64.getDecoder().decode(base64))
         }.getOrDefault(false)
         override fun appendText(path: String, content: String): Boolean = runCatching {
             val f = File(path)
@@ -53,6 +68,23 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             val f = File(path)
             if (f.isFile) "${f.lastModified()}:${f.length()}" else null
         }.getOrNull()
+        override fun isValidPng(path: String): Boolean = runCatching {
+            val f = File(path)
+            val head = ByteArray(8)
+            var read = 0
+            if (f.isFile) {
+                f.inputStream().use { input ->
+                    while (read < 8) {
+                        val n = input.read(head, read, 8 - read)
+                        if (n < 0) break
+                        read += n
+                    }
+                }
+            }
+            read == 8 && head.contentEquals(PNG_MAGIC)
+        }.getOrDefault(false)
+        override fun list(dir: String): List<String> = File(dir).list()?.toList() ?: emptyList()
+        override fun delete(path: String): Boolean = runCatching { File(path).delete() }.getOrDefault(false)
     }
 
     class RootFs : Fs {
@@ -71,6 +103,9 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             val r = RootShell.run("stat -c '%Y:%s' '$path' 2>/dev/null")
             return if (r.ok) r.stdout.trim().ifBlank { null } else null
         }
+        override fun isValidPng(path: String): Boolean = RootShell.isPng(path)
+        override fun list(dir: String): List<String> = RootShell.list(dir)
+        override fun delete(path: String): Boolean = RootShell.delete(path).ok
     }
 
     private fun path(name: String) = "$baseDir/$name"
@@ -126,7 +161,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
 
     fun artworkFileUri(hash: String): String? {
         val file = path("artworks/$hash.png")
-        return if (fs.exists(file)) "file://$file" else null
+        return if (fs.isValidPng(file)) "file://$file" else null
     }
 
     fun writeArtworkBase64(hash: String, base64: String): Boolean =
@@ -137,6 +172,13 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
         fs.writeBase64(path("artworks/$fileName"), base64)
 
     fun existsAbsolute(absolutePath: String): Boolean = fs.exists(absolutePath)
+
+    /** True when [absolutePath] exists and is a real PNG (guards against truncated writes). */
+    fun isValidPngAbsolute(absolutePath: String): Boolean = fs.isValidPng(absolutePath)
+
+    fun listAbsolute(dir: String): List<String> = fs.list(dir)
+
+    fun deleteAbsolute(absolutePath: String): Boolean = fs.delete(absolutePath)
 
     fun configStamp(): String? = fs.stamp(path("config.json"))
 
@@ -359,7 +401,8 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
 
         fun statusToJson(s: StatusInfo): JSONObject = JSONObject().apply {
             put("state", s.state); put("walletVersion", s.walletVersion)
-            put("hookSites", s.hookSites); put("lastUpdate", s.lastUpdate); put("message", s.message)
+            put("hookSites", s.hookSites); put("replaceSites", s.replaceSites)
+            put("lastUpdate", s.lastUpdate); put("message", s.message)
             put("resolveCount", s.resolveCount); put("hitCount", s.hitCount)
             put("lastResolve", s.lastResolve)
             put("suggestedSites", JSONArray().apply { s.suggestedSites.forEach { put(signatureToJson(it)) } })
@@ -370,10 +413,14 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             o.optJSONArray("suggestedSites")?.let { arr ->
                 for (i in 0 until arr.length()) suggested += signatureFromJson(arr.getJSONObject(i))
             }
+            val hookSites = o.optInt("hookSites")
+            // Files written before replaceSites existed: assume every mounted site can replace.
+            val replaceSites = o.optInt("replaceSites", -1).let { if (it < 0) hookSites else it }
             return StatusInfo(
                 state = o.optString("state", "idle"),
                 walletVersion = o.optString("walletVersion"),
-                hookSites = o.optInt("hookSites"),
+                hookSites = hookSites,
+                replaceSites = replaceSites,
                 lastUpdate = o.optLong("lastUpdate"),
                 message = o.optString("message"),
                 resolveCount = o.optInt("resolveCount"),

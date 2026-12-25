@@ -12,7 +12,7 @@ import com.uuapi.walletcanvas.core.state.BridgeStore
 import java.io.File
 import java.time.LocalDate
 import java.util.Calendar
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.Executors
 
 /**
  * The single decision point shared by all hook sites. Returns a file:// URI or null to pass through.
@@ -25,7 +25,6 @@ class ArtworkResponder(private val bridge: BridgeStore) {
     @Volatile private var cachedConfig: BridgeConfig? = null
     @Volatile private var cachedStamp: String? = null
     private val recentSeen = LinkedHashMap<String, Long>(128, 0.75f, true)
-    private val observeCount = AtomicInteger()
     private val counterLock = Any()
     private var resolveCount = 0
     private var hitCount = 0
@@ -33,12 +32,27 @@ class ArtworkResponder(private val bridge: BridgeStore) {
     private var lastFlushAt = 0L
 
     /**
-     * Passive observation for diagnostic hook sites (e.g. Uri.parse): records the URL in seen.json
-     * without deciding on or returning any replacement.
+     * Single background writer for seen.json. Appends happen on Wallet's Uri.parse / image-loading
+     * threads, so the file I/O is queued here: it never blocks the caller and the single thread
+     * keeps appended JSON lines from interleaving. State is only touched by this thread.
      */
-    fun observe(artUrl: String, context: String = "unknown") {
+    private val seenWriter = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "walletcanvas-seen").apply { isDaemon = true }
+    }
+    private var seenWrites = 0
+
+    /**
+     * Passive observation for diagnostic hook sites (e.g. Uri.parse): records the URL in seen.json
+     * without deciding on or returning any replacement. Only plausible artwork URLs are recorded;
+     * Uri.parse sees every http URL in Wallet, and recording all of them would push real cards out
+     * of the bounded seen list.
+     */
+    fun observe(artUrl: String, context: String = "observe") {
         if (artUrl.isBlank() || !artUrl.startsWith("http")) return
-        recordSeen(artUrl, ArtworkKeys.sha256(ArtworkKeys.canonicalize(artUrl)), context)
+        val key = ArtworkKeys.sha256(ArtworkKeys.canonicalize(artUrl))
+        val rawKey = ArtworkKeys.sha256(artUrl)
+        if (!isTrackedUrl(currentConfig(), artUrl, key, rawKey)) return
+        recordSeen(artUrl, key, context)
     }
 
     fun resolve(artUrl: String, context: String = "unknown"): String? {
@@ -50,38 +64,62 @@ class ArtworkResponder(private val bridge: BridgeStore) {
         val key = ArtworkKeys.sha256(canonical)
         val rawKey = ArtworkKeys.sha256(artUrl)
         val config = currentConfig()
-        recordSeen(artUrl, key, context)
+        // Manually configured sites only ever see card-art-shaped URLs. The experimental Glide /
+        // Coil auto hook sees every image in Wallet, so it only records plausible artwork URLs
+        // (or URLs the user already mapped) to keep seen.json free of icons and illustrations.
+        val trustedSite = context != "auto" && context != "observe"
+        if (trustedSite || isTrackedUrl(config, artUrl, key, rawKey)) recordSeen(artUrl, key, context)
 
         // F2: global privacy / demo override beats every per-card mapping.
         if (config.globalMode == "privacy" || config.globalMode == "demo") {
             val special = "${RootShell.BRIDGE_DIR}/artworks/__${config.globalMode}.png"
-            return counted("file://$special".takeIf { bridge.existsAbsolute(special) }, artUrl)
+            return counted("file://$special".takeIf { bridge.isValidPngAbsolute(special) }, artUrl)
+        }
+
+        // Per-card switches beat scenario rules: a card the user disabled or hid must not be
+        // taken over by dark-mode / schedule / rotation rules.
+        val matched = config.cards[key]?.let { key to it } ?: config.cards[rawKey]?.let { rawKey to it }
+        if (matched != null) {
+            val (_, card) = matched
+            if (!card.enabled) return counted(null, artUrl)
+            // Per-card privacy: only this card is served the privacy artwork.
+            if (card.hidden) {
+                val special = "${RootShell.BRIDGE_DIR}/artworks/__privacy.png"
+                return counted("file://$special".takeIf { bridge.isValidPngAbsolute(special) }, artUrl)
+            }
         }
 
         // F3: scenario rules — dark mode, scheduled window, daily rotation.
         resolveRuleTheme(config)?.let { return counted(it, artUrl) }
 
-        val card = config.cards[key] ?: config.cards[rawKey]
-        val designId = when {
-            card != null -> {
-                if (!card.enabled) return counted(null, artUrl)
-                // Per-card privacy: only this card is served the privacy artwork.
-                if (card.hidden) {
-                    val special = "${RootShell.BRIDGE_DIR}/artworks/__privacy.png"
-                    return counted("file://$special".takeIf { bridge.existsAbsolute(special) }, artUrl)
-                }
-                rotateDesign(card, config) ?: slotDesign(card, context)
-            }
-            // Auto-skin fallback applies only to user-configured hook sites: the experimental
-            // Glide/Coil auto hook sees every image in Wallet, not just card art.
-            config.autoSkinNewCards && context != "auto" -> config.designs[FALLBACK_DESIGN_ID]?.id
-            else -> null
+        if (matched != null) {
+            // Hash with the key the mapping is stored under: mappings created by older builds used
+            // the raw URL hash, newer ones the canonical hash.
+            val (cardLookupKey, card) = matched
+            val designId = rotateDesign(card, config) ?: slotDesign(card, context) ?: return counted(null, artUrl)
+            val spec = config.designs[designId] ?: return counted(null, artUrl)
+            val hash = ArtworkKeys.artworkHash(designId, spec.updatedAt, cardLookupKey, spec.accentFromCard)
+            return counted(bridge.artworkFileUri(hash), artUrl)
+        }
+
+        // Auto-skin fallback applies only to user-configured hook sites: the experimental
+        // Glide/Coil auto hook sees every image in Wallet, not just card art.
+        val designId = if (config.autoSkinNewCards && context != "auto") {
+            config.designs[FALLBACK_DESIGN_ID]?.id
+        } else {
+            null
         }
         if (designId == null) return counted(null, artUrl)
         val spec = config.designs[designId] ?: return counted(null, artUrl)
         val hash = ArtworkKeys.artworkHash(designId, spec.updatedAt, key, spec.accentFromCard)
         return counted(bridge.artworkFileUri(hash), artUrl)
     }
+
+    /** True when [url] looks like card artwork or already belongs to a mapped card. */
+    private fun isTrackedUrl(config: BridgeConfig, url: String, key: String, rawKey: String): Boolean =
+        ArtworkKeys.isLikelyArtworkUrl(url) ||
+            config.cards.containsKey(key) ||
+            config.cards.containsKey(rawKey)
 
     private fun slotDesign(card: CardDesign, context: String): String? = when (context) {
         "tap", "quickdraw" -> card.tapDesignId ?: card.listDesignId
@@ -222,9 +260,12 @@ class ArtworkResponder(private val bridge: BridgeStore) {
                 }
             }
         }
-        bridge.appendSeen(SeenEntry(url = url, sha256 = key, context = context, seenAt = now))
-        if (observeCount.incrementAndGet() % SEEN_COMPACT_INTERVAL == 0) {
-            bridge.compactSeen()
+        val entry = SeenEntry(url = url, sha256 = key, context = context, seenAt = now)
+        seenWriter.execute {
+            runCatching {
+                bridge.appendSeen(entry)
+                if (++seenWrites % SEEN_COMPACT_INTERVAL == 0) bridge.compactSeen()
+            }
         }
     }
 

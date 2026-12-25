@@ -67,7 +67,7 @@ object AutoHookSites {
             urlArgIndex = 0,
             replaceMode = "observe",
             enabled = true,
-            context = "auto",
+            context = "observe",
         ),
     )
 

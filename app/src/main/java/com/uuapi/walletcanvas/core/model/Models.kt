@@ -147,9 +147,12 @@ data class HookSignatureSpec(
 )
 
 data class StatusInfo(
-    val state: String = "idle", // idle | loading | active | failed
+    val state: String = "idle", // idle | loading | active | observing | unconfigured | failed
     val walletVersion: String = "",
+    /** All mounted hook sites (replace sites + passive observe sites). */
     val hookSites: Int = 0,
+    /** Mounted sites that can actually swap card art (arg/result modes, never observe). */
+    val replaceSites: Int = 0,
     val lastUpdate: Long = 0L,
     val message: String = "",
     val resolveCount: Int = 0,

@@ -48,6 +48,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+/** Upper bound for the config snapshot stored in a timeline event (SharedPreferences-backed). */
+private const val SNAPSHOT_LIMIT = 4000
+
 private data class SettingsSnapshot(val config: BridgeConfig, val status: StatusInfo)
 
 private fun loadSettingsSnapshot(bridge: BridgeStore): SettingsSnapshot =
@@ -73,6 +76,12 @@ fun LazyListScope.SettingsScreen(
         var showHookEditor by remember { mutableStateOf(showHookEditorInitially) }
         var showOneShot by remember { mutableStateOf(false) }
         var showDesignManager by remember { mutableStateOf(false) }
+        // StateStore properties are plain SharedPreferences reads, not Compose state: mirror them
+        // locally so toggling a switch recomposes immediately instead of waiting for a tab switch.
+        var autoRestoreWatchdog by remember { mutableStateOf(stateStore.autoRestoreWatchdog) }
+        var autoBackupEnabled by remember { mutableStateOf(stateStore.autoBackupEnabled) }
+        var appLockEnabled by remember { mutableStateOf(stateStore.appLockEnabled) }
+        var secureScreen by remember { mutableStateOf(stateStore.secureScreen) }
 
         fun runAction(block: () -> ApplyResult) {
             if (busy) return
@@ -121,11 +130,19 @@ fun LazyListScope.SettingsScreen(
         val config = snap?.config ?: BridgeConfig()
         val status = snap?.status ?: StatusInfo()
 
+        val statusTag = when (status.state) {
+            "active" -> if (status.replaceSites > 0) "模块已激活" to StatusLevel.OK else "无可替换入口" to StatusLevel.WARN
+            "observing" -> "仅挂载观察位点" to StatusLevel.WARN
+            "unconfigured" -> "尚未配置卡面入口" to StatusLevel.WARN
+            "loading" -> "正在加载 Hook" to StatusLevel.INFO
+            "failed" -> "卡面入口挂载失败" to StatusLevel.WARN
+            else -> "等待 Hook 状态" to StatusLevel.WARN
+        }
         GroupCard {
             GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
                 StatusTag(
-                    text = if (status.state == "active") "模块已激活" else "等待 Hook 状态",
-                    level = if (status.state == "active") StatusLevel.OK else StatusLevel.WARN,
+                    text = statusTag.first,
+                    level = statusTag.second,
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -188,15 +205,21 @@ fun LazyListScope.SettingsScreen(
                 icon = R.drawable.ic_wc_refresh,
                 title = "自愈巡检（打开应用时自动执行）",
                 summary = "校验卡面图片是否完整，缺失时按设计重新生成",
-                checked = stateStore.autoRestoreWatchdog,
-            ) { stateStore.autoRestoreWatchdog = it }
+                checked = autoRestoreWatchdog,
+            ) {
+                autoRestoreWatchdog = it
+                stateStore.autoRestoreWatchdog = it
+            }
             RowDivider()
             SettingsSwitchRow(
                 icon = R.drawable.ic_wc_backup,
                 title = "自动本地备份",
                 summary = "每次套用或导入后把 config.json 写入 Downloads/WalletCanvas/backups（保留最近 10 份）",
-                checked = stateStore.autoBackupEnabled,
-            ) { stateStore.autoBackupEnabled = it }
+                checked = autoBackupEnabled,
+            ) {
+                autoBackupEnabled = it
+                stateStore.autoBackupEnabled = it
+            }
         }
         Spacer(Modifier.height(16.dp))
         SectionHeader("场景规则")
@@ -262,15 +285,19 @@ fun LazyListScope.SettingsScreen(
                 icon = R.drawable.ic_wc_lock,
                 title = "应用锁（设备凭证）",
                 summary = "每次打开需验证 PIN / 图案 / 生物识别（下次打开生效）",
-                checked = stateStore.appLockEnabled,
-            ) { stateStore.appLockEnabled = it }
+                checked = appLockEnabled,
+            ) {
+                appLockEnabled = it
+                stateStore.appLockEnabled = it
+            }
             RowDivider()
             SettingsSwitchRow(
                 icon = R.drawable.ic_wc_cards,
                 title = "防截屏（FLAG_SECURE）",
                 summary = "阻止截屏与最近任务缩略图，立即生效",
-                checked = stateStore.secureScreen,
+                checked = secureScreen,
             ) { enabled ->
+                secureScreen = enabled
                 stateStore.secureScreen = enabled
                 (context as? android.app.Activity)?.let { activity ->
                     if (enabled) {
@@ -329,7 +356,7 @@ fun LazyListScope.SettingsScreen(
             SettingsActionRow(
                 icon = R.drawable.ic_wc_backup,
                 title = "导入备份文件",
-                summary = "选择之前导出的 JSON，整体替换当前配置并重启 Wallet",
+                summary = "选择之前导出的 JSON，整体替换当前配置并停止 Wallet，重新打开后生效",
                 onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
             )
             RowDivider()
@@ -340,8 +367,15 @@ fun LazyListScope.SettingsScreen(
                 onClick = {
                     runAction {
                         val json = BridgeStore.configToJson(config).toString(2)
-                        stateStore.addEvent(TimelineKind.BACKUP, "已导出配置备份", "${json.length} 字节")
-                        ApplyResult(true, "配置快照已记录到时间线")
+                        // Store the snapshot itself (bounded so SharedPreferences stays small) rather
+                        // than just its byte count, as the action title promises.
+                        val detail = if (json.length > SNAPSHOT_LIMIT) {
+                            json.take(SNAPSHOT_LIMIT) + "\n…（已截断，完整快照 ${json.length} 字节）"
+                        } else {
+                            json
+                        }
+                        stateStore.addEvent(TimelineKind.BACKUP, "已导出配置快照", detail)
+                        ApplyResult(true, "配置快照已记录到时间线（${json.length} 字节）")
                     }
                 },
             )
@@ -362,8 +396,8 @@ fun LazyListScope.SettingsScreen(
             RowDivider()
             SettingsActionRow(
                 icon = R.drawable.ic_wc_refresh,
-                title = "还原全部原图并卸载",
-                summary = "清除所有映射并停止 Wallet，卸载后无残留自定义卡面",
+                title = "还原全部原图并停用",
+                summary = "清除所有映射、规则与自动套肤并停止 Wallet，重新打开后生效；不卸载模块，自定义设计仍保留",
                 onClick = { showRestoreAll = true },
             )
         }

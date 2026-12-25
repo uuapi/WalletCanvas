@@ -116,19 +116,54 @@ object RootShell {
         }
     }
 
-    /** Writes UTF-8 text by piping it to `cat > path`; no shell quoting or argv size limit. */
-    fun writeText(path: String, content: String): Result =
-        run("mkdir -p '${path.substringBeforeLast('/')}' && cat > '$path'", stdin = content.toByteArray(Charsets.UTF_8))
+    private const val WALLET_DATA = "/data/data/$WALLET_PACKAGE"
 
-    /** Decodes Base64 on the device and writes binary bytes; used for artwork PNG files. */
-    fun writeBase64(path: String, base64: String): Result =
+    /**
+     * Shell snippet that writes stdin to a temp file next to [path] and renames it into place,
+     * so readers (the hook process) never observe a truncated or half-written file. The directory
+     * and the new file are chowned to Wallet's uid (best effort) so the hook can keep appending
+     * to files such as seen.json after the app-side root writer replaces them.
+     */
+    private fun atomicWriteCommand(path: String, decodeBase64: Boolean): String {
+        val d = "${'$'}"
+        val dir = path.substringBeforeLast('/')
+        val writer = if (decodeBase64) "base64 -d" else "cat"
+        val chown = "chown ${d}(stat -c '%u:%g' $WALLET_DATA 2>/dev/null)"
+        // Note: shell ${d}t must be written as "${d}t" so Kotlin does not read "$t" as a variable.
+        return "mkdir -p '$dir' && ($chown '$dir' 2>/dev/null || true) && " +
+            "t='$path.tmp.$d$d' && { $writer > \"${d}t\" && ($chown \"${d}t\" 2>/dev/null || true) && " +
+            "chmod 0644 \"${d}t\" && mv -f \"${d}t\" '$path'; } || { rm -f \"${d}t\"; exit 1; }"
+    }
+
+    /** Writes UTF-8 text atomically (temp file + rename); large configs get a longer timeout. */
+    fun writeText(path: String, content: String, timeoutSeconds: Long = 30): Result =
         run(
-            "mkdir -p '${path.substringBeforeLast('/')}' && base64 -d > '$path'",
+            atomicWriteCommand(path, decodeBase64 = false),
+            timeoutSeconds = timeoutSeconds,
+            stdin = content.toByteArray(Charsets.UTF_8),
+        )
+
+    /** Decodes Base64 on the device and atomically writes binary bytes; used for artwork PNG files. */
+    fun writeBase64(path: String, base64: String, timeoutSeconds: Long = 60): Result =
+        run(
+            atomicWriteCommand(path, decodeBase64 = true),
+            timeoutSeconds = timeoutSeconds,
             stdin = base64.toByteArray(Charsets.US_ASCII),
         )
 
     fun appendText(path: String, content: String): Result =
         run("mkdir -p '${path.substringBeforeLast('/')}' && cat >> '$path'", stdin = content.toByteArray(Charsets.UTF_8))
+
+    /** Entry names directly inside [dir]; empty when the directory does not exist. */
+    fun list(dir: String): List<String> = run("ls -1 '$dir' 2>/dev/null").stdout
+        .lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+
+    fun delete(path: String): Result = run("rm -f '$path'")
+
+    /** Validates the 8-byte PNG signature via head | base64 (toybox is present on Android). */
+    fun isPng(path: String): Boolean = run(
+        "test -f '$path' && [ \"${'$'}(head -c 8 '$path' | base64 2>/dev/null)\" = 'iVBORw0KGgo=' ] && echo yes",
+    ).stdout.trim() == "yes"
 
     fun forceStopWallet(): Result = run("am force-stop $WALLET_PACKAGE")
 

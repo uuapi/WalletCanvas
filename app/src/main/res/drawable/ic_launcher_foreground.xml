@@ -1,13 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Back card: translucent, rotated clockwise so it peeks top-left / bottom-right. -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="12">
+        <path
+            android:fillColor="#38FFFFFF"
+            android:pathData="M39.5,36h35a6.5,6.5 0 0 1 6.5,6.5v19a6.5,6.5 0 0 1 -6.5,6.5h-35a6.5,6.5 0 0 1 -6.5,-6.5v-19a6.5,6.5 0 0 1 6.5,-6.5z" />
+    </group>
+    <!-- Front card: the app's signature violet-to-cyan skin gradient. -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M24,36h60a6,6 0,0 1,6 6v24a6,6 0,0 1,-6 6h-60a6,6 0,0 1,-6 -6v-24a6,6 0,0 1,6 -6zM24,46v16h60v-16z" />
+        android:pathData="M33,38h40a7,7 0 0 1 7,7v20a7,7 0 0 1 -7,7h-40a7,7 0 0 1 -7,-7v-20a7,7 0 0 1 7,-7z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="26"
+                android:startY="38"
+                android:endX="80"
+                android:endY="72"
+                android:centerX="0.5"
+                android:centerY="0.5"
+                android:startColor="#FF8B5CF6"
+                android:centerColor="#FF4F8BFF"
+                android:endColor="#FF22D3EE" />
+        </aapt:attr>
+    </path>
+    <!-- Chip. -->
     <path
-        android:fillColor="#7C5CFF"
-        android:pathData="M24,36h60a6,6 0,0 1,6 6v6h-72v-6a6,6 0,0 1,6 -6z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M35,49.5h7a2,2 0 0 1 2,2v4.5a2,2 0 0 1 -2,2h-7a2,2 0 0 1 -2,-2v-4.5a2,2 0 0 1 2,-2z" />
+    <!-- Four-point sparkle: the "custom skin / canvas" accent. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M64,47.5Q64,55 71.5,55Q64,55 64,62.5Q64,55 56.5,55Q64,55 64,47.5z" />
 </vector>

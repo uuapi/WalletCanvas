@@ -5,16 +5,12 @@ import com.uuapi.walletcanvas.core.model.StatusInfo
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** Config-driven URL-entry hook installer. Real obfuscated signatures are supplied through
  *  config.json (M0 on-device probe), so Wallet updates need no APK rebuild. When
  *  autoImageLoaderHook is enabled, well-known Glide/Coil entry points are tried as well. */
 object WalletArtHook {
-    private val executor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "walletcanvas-hook").apply { isDaemon = true }
-    }
     private val suggestionLock = Any()
     private val suggestions = linkedSetOf<HookSignatureSpec>()
 
@@ -24,72 +20,93 @@ object WalletArtHook {
         android.util.Log.i("WalletCanvas", "install start, status written=$wrote, version=$walletVersion")
         val responder = ArtworkResponder(bridge)
 
-        executor.execute {
-            val start = System.nanoTime()
-            runCatching {
-                val config = bridge.readConfig()
-                val manual = config.hookSignatures.filter { it.enabled }
-                val auto = if (config.autoImageLoaderHook) {
-                    AutoHookSites.candidates().filterNot { candidate ->
-                        manual.any { AutoHookSites.sameSignature(it, candidate) }
-                    }
-                } else {
-                    emptyList()
+        // Hooks are installed synchronously inside onPackageReady: Wallet starts loading its first
+        // card art right after the package is ready, so deferring this to a background thread
+        // would let the first screen slip through unskinned.
+        val start = System.nanoTime()
+        try {
+            val config = bridge.readConfig()
+            val manual = config.hookSignatures.filter { it.enabled }
+            val auto = if (config.autoImageLoaderHook) {
+                AutoHookSites.candidates().filterNot { candidate ->
+                    manual.any { AutoHookSites.sameSignature(it, candidate) }
                 }
-                var configured = 0
-                var automatic = 0
-                var lastError: String? = null
+            } else {
+                emptyList()
+            }
+            var configured = 0
+            var automatic = 0
+            var observers = 0
+            var lastError: String? = null
 
-                for (spec in manual + auto) {
-                    val method = findMethod(classLoader, spec)
-                    if (method == null) {
-                        android.util.Log.i("WalletCanvas", "site not found: ${spec.className}#${spec.methodName}(${spec.parameterTypes.joinToString(",")})")
-                        continue
-                    }
-                    runCatching {
-                        base.hook(method).intercept { chain ->
-                            intercept(chain, spec, responder, bridge, classLoader)
-                        }
-                        if (spec.context == "auto") automatic++ else configured++
-                        android.util.Log.i("WalletCanvas", "site hooked: ${spec.className}#${spec.methodName}(${spec.parameterTypes.joinToString(",")}) ctx=${spec.context}")
-                    }.onFailure { t ->
-                        lastError = "${spec.className}.${spec.methodName}: ${t.message}"
-                        android.util.Log.w("WalletCanvas", "site hook failed: ${spec.className}#${spec.methodName}", t)
-                    }
+            for (spec in manual + auto) {
+                val method = findMethod(classLoader, spec)
+                if (method == null) {
+                    android.util.Log.i("WalletCanvas", "site not found: ${spec.className}#${spec.methodName}(${spec.parameterTypes.joinToString(",")})")
+                    continue
                 }
+                runCatching {
+                    base.hook(method).intercept { chain ->
+                        intercept(chain, spec, responder, bridge, classLoader)
+                    }
+                    when {
+                        spec.replaceMode == "observe" -> observers++
+                        spec.context == "auto" -> automatic++
+                        else -> configured++
+                    }
+                    android.util.Log.i("WalletCanvas", "site hooked: ${spec.className}#${spec.methodName}(${spec.parameterTypes.joinToString(",")}) mode=${spec.replaceMode} ctx=${spec.context}")
+                }.onFailure { t ->
+                    lastError = "${spec.className}.${spec.methodName}: ${t.message}"
+                    android.util.Log.w("WalletCanvas", "site hook failed: ${spec.className}#${spec.methodName}", t)
+                }
+            }
 
-                val total = configured + automatic
-                val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
-                val message = when {
-                    total > 0 -> buildString {
-                        append("已挂载 $total 个卡面入口（配置 $configured · 自动 $automatic，${elapsedMs} ms）")
-                        lastError?.let { append("；部分失败：$it") }
-                    }
-                    config.autoImageLoaderHook ->
-                        "未找到可用卡面入口：请配置 hookSignatures，或确认 Wallet 使用 Glide/Coil"
-                    else ->
-                        "未找到可用卡面入口，请在 M0 探针中填写 hookSignatures"
+            // Only sites in arg/result mode can swap artwork. The passive Uri.parse observer
+            // records URLs for diagnosis but must never make the module look "active".
+            val replaceSites = configured + automatic
+            val total = replaceSites + observers
+            val unconfigured = manual.isEmpty() && !config.autoImageLoaderHook
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+            val message = when {
+                replaceSites > 0 -> buildString {
+                    append("已挂载 $replaceSites 个卡面入口（配置 $configured · 自动 $automatic，${elapsedMs} ms）")
+                    if (observers > 0) append("；另有 $observers 个观察位点")
+                    lastError?.let { append("；部分失败：$it") }
                 }
-                // Merge into the existing status so counters/suggestions written while hooks were
-                // being installed (or by a previous process still flushing) are not clobbered.
-                bridge.updateStatus {
-                    it.copy(
-                        state = if (total > 0) "active" else "failed",
-                        walletVersion = walletVersion,
-                        hookSites = total,
-                        lastUpdate = System.currentTimeMillis(),
-                        message = message,
-                    )
-                }
-            }.onFailure { t ->
-                bridge.updateStatus {
-                    it.copy(
-                        state = "failed",
-                        walletVersion = walletVersion,
-                        lastUpdate = System.currentTimeMillis(),
-                        message = t.message ?: t.toString(),
-                    )
-                }
+                observers > 0 ->
+                    "仅挂载 $observers 个观察位点（只记录 URL，不会替换卡面）；请在 M0 探针中填写 hookSignatures，或开启自动探测"
+                unconfigured ->
+                    "尚未配置卡面入口：请在 M0 探针中填写 hookSignatures，或在设置中开启自动探测（实验）"
+                else ->
+                    "未找到可用卡面入口：已尝试配置 ${manual.size} 个、自动 ${auto.size} 个" +
+                        (lastError?.let { "；$it" } ?: "")
+            }
+            val state = when {
+                replaceSites > 0 -> "active"
+                observers > 0 -> "observing"
+                unconfigured -> "unconfigured"
+                else -> "failed"
+            }
+            // Merge into the existing status so counters/suggestions written while hooks were
+            // being installed (or by a previous process still flushing) are not clobbered.
+            bridge.updateStatus {
+                it.copy(
+                    state = state,
+                    walletVersion = walletVersion,
+                    hookSites = total,
+                    replaceSites = replaceSites,
+                    lastUpdate = System.currentTimeMillis(),
+                    message = message,
+                )
+            }
+        } catch (t: Throwable) {
+            bridge.updateStatus {
+                it.copy(
+                    state = "failed",
+                    walletVersion = walletVersion,
+                    lastUpdate = System.currentTimeMillis(),
+                    message = t.message ?: t.toString(),
+                )
             }
         }
     }
@@ -131,7 +148,9 @@ object WalletArtHook {
             return chain.proceed()
         }
         if (spec.replaceMode == "result") {
-            val original = runCatching { chain.proceed() }.getOrNull()
+            // Let exceptions from the original method propagate unchanged: swallowing them into
+            // null would alter Wallet's control flow on error paths.
+            val original = chain.proceed()
             val url = original as? String ?: return original
             val replacement = responder.resolve(url, context)
             if (replacement != null && spec.context == "auto") {

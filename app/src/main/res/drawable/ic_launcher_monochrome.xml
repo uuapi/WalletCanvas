@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Monochrome layer for themed icons: card outline + chip + sparkle (alpha only). -->
+    <path
+        android:pathData="M33,38h40a7,7 0 0 1 7,7v20a7,7 0 0 1 -7,7h-40a7,7 0 0 1 -7,-7v-20a7,7 0 0 1 7,-7z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4.2" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M35,49.5h7a2,2 0 0 1 2,2v4.5a2,2 0 0 1 -2,2h-7a2,2 0 0 1 -2,-2v-4.5a2,2 0 0 1 2,-2z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M64,47.5Q64,55 71.5,55Q64,55 64,62.5Q64,55 56.5,55Q64,55 64,47.5z" />
+</vector>

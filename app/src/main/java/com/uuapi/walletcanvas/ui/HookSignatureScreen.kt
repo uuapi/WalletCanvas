@@ -183,7 +183,7 @@ fun HookSignatureScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("取消") }
             StyleButton(
-                text = if (busy) "正在保存…" else "保存并重启 Wallet",
+                text = if (busy) "正在保存…" else "保存并停止 Wallet",
                 modifier = Modifier.weight(1f),
                 onClick = {
                     if (busy) return@StyleButton

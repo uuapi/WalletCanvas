@@ -152,14 +152,17 @@ fun LazyListScope.StatusScreen(
         val activeCount = config.cards.count { it.value.enabled }
         val level = when {
             snap.walletUpdateWarning -> StatusLevel.WARN
-            status.state == "active" -> StatusLevel.OK
-            status.state == "loading" -> StatusLevel.INFO
+            status.state == "active" && status.replaceSites > 0 -> StatusLevel.OK
+            status.state == "active" || status.state == "loading" -> StatusLevel.INFO
             else -> StatusLevel.WARN
         }
         val conclusion = when {
             snap.walletUpdateWarning ->
                 "Google Wallet 已更新（${snap.previousWalletVersion} → ${snap.walletVersionName}），请重新配置位点"
-            status.state == "active" -> "Hook 已挂载，卡面替换生效中"
+            status.state == "active" && status.replaceSites > 0 -> "Hook 已挂载，卡面替换生效中"
+            status.state == "active" -> "已挂载 Hook，但没有可替换卡面的入口"
+            status.state == "observing" -> "仅挂载了观察位点：只记录 URL，尚未替换卡面"
+            status.state == "unconfigured" -> "尚未配置卡面入口，请在 M0 探针填写位点或开启自动探测"
             status.state == "loading" -> "正在定位 Wallet 卡面入口"
             status.state == "failed" -> "未能挂载卡面入口，请检查 M0 位点配置"
             else -> "尚未收到 Hook 进程状态，请打开一次 Google Wallet"
@@ -185,7 +188,7 @@ fun LazyListScope.StatusScreen(
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricTile("ROOT", if (rootOk) "可用" else "不可用", rootOk, Modifier.weight(1f))
-            MetricTile("挂载点", "${status.hookSites}", status.hookSites > 0, Modifier.weight(1f))
+            MetricTile("卡面入口", "${status.replaceSites}", status.replaceSites > 0, Modifier.weight(1f))
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -196,11 +199,22 @@ fun LazyListScope.StatusScreen(
 
         SectionHeader("检查项")
         GroupCard {
-            CheckRow("Root 权限", rootOk, "App 侧写入共享桥与重启 Wallet 所必需")
+            CheckRow("Root 权限", rootOk, "App 侧写入共享桥与停止 Wallet 所必需")
             RowDivider()
             CheckRow("LSPosed 注入", status.state != "idle", status.message.ifBlank { "打开一次 Google Wallet 后自动回报" })
             RowDivider()
-            CheckRow("卡面入口", status.hookSites > 0, "M0 探针填写 hookSignatures 后生效")
+            CheckRow(
+                "卡面入口",
+                status.replaceSites > 0,
+                when {
+                    status.replaceSites > 0 ->
+                        "已挂载 ${status.replaceSites} 个可替换位点" +
+                            if (status.hookSites > status.replaceSites) " · ${status.hookSites - status.replaceSites} 个观察位点" else ""
+                    status.state == "observing" -> "仅挂载观察位点，只记录 URL，不会替换卡面"
+                    status.state == "unconfigured" -> "尚未配置：请在 M0 探针填写 hookSignatures，或开启自动探测"
+                    else -> "M0 探针填写 hookSignatures 后生效"
+                },
+            )
             RowDivider()
             CheckRow(
                 "替换命中",
@@ -253,7 +267,7 @@ fun LazyListScope.StatusScreen(
                 SettingsActionRow(
                     icon = R.drawable.ic_wc_backup,
                     title = "全部采用（${status.suggestedSites.size} 个）",
-                    summary = "写入 hookSignatures 并重启 Wallet；之后可关闭自动探测开关",
+                    summary = "写入 hookSignatures 并停止 Wallet，重新打开后生效；之后可关闭自动探测开关",
                     onClick = { runAction { coordinator.addHookSignatures(status.suggestedSites) } },
                 )
             }
@@ -309,8 +323,8 @@ fun LazyListScope.StatusScreen(
             RowDivider()
             SettingsActionRow(
                 icon = R.drawable.ic_wc_tune,
-                title = "一键修复（巡检 + 清空 URL + 重启 Wallet）",
-                summary = "重新生成缺失卡面图片、清空已识别 URL 并重启 Wallet",
+                title = "一键修复（巡检 + 清空 URL + 停止 Wallet）",
+                summary = "重新生成缺失卡面图片、清空已识别 URL 并停止 Wallet，重新打开后生效",
                 onClick = {
                     runAction {
                         val heal = coordinator.selfHeal()
@@ -318,7 +332,7 @@ fun LazyListScope.StatusScreen(
                         RootShell.forceStopWallet()
                         ApplyResult(
                             true,
-                            "巡检：${heal.message}；清空 URL：${if (cleared) "成功" else "失败"}；已重启 Wallet",
+                            "巡检：${heal.message}；清空 URL：${if (cleared) "成功" else "失败"}；已停止 Wallet，重新打开后生效",
                         )
                     }
                 },
@@ -342,12 +356,12 @@ fun LazyListScope.StatusScreen(
             RowDivider()
             SettingsActionRow(
                 icon = R.drawable.ic_wc_refresh,
-                title = "重启 Wallet",
+                title = "停止 Wallet",
                 summary = "强制停止 Google Wallet，下次打开重新加载模块与卡面",
                 onClick = {
                     runAction {
                         val r = RootShell.forceStopWallet()
-                        ApplyResult(r.ok, if (r.ok) "已重启 Wallet" else "重启失败：${r.stderr.take(60)}")
+                        ApplyResult(r.ok, if (r.ok) "已停止 Wallet，重新打开即可" else "停止失败：${r.stderr.take(60)}")
                     }
                 },
             )
@@ -438,7 +452,7 @@ private fun buildReport(
     walletVersionName: String?,
 ): String = buildString {
     appendLine("WalletCanvas diagnostics")
-    appendLine("state=${status.state} sites=${status.hookSites} root=$rootOk")
+    appendLine("state=${status.state} sites=${status.hookSites} replace=${status.replaceSites} root=$rootOk")
     appendLine("framework=${status.walletVersion} wallet=${walletVersionName ?: "unknown"}")
     appendLine("resolve=${status.resolveCount} hit=${status.hitCount} last=${status.lastResolve}")
     appendLine("cards=${config.cards.size} designs=${config.designs.size} seen=$seenCount")

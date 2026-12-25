@@ -32,6 +32,8 @@ fun AppearanceScreen(
     appearance: AppearanceSettings,
     onAppearanceChange: (AppearanceSettings) -> Unit,
     appearancePrefs: AppearancePrefs,
+    frostedBar: Boolean,
+    onFrostedChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     StyleBottomSheet(title = "外观与配色", onDismissRequest = onDismiss) {
@@ -62,8 +64,8 @@ fun AppearanceScreen(
                 icon = R.drawable.ic_wc_cards,
                 title = "磨砂悬浮底栏",
                 summary = "设备支持实时模糊时启用玻璃效果",
-                checked = appearancePrefs.frostedBar,
-            ) { appearancePrefs.frostedBar = it }
+                checked = frostedBar,
+            ) { onFrostedChange(it) }
         }
         Spacer(Modifier.height(16.dp))
         SectionHeader("主题主色")
@@ -92,6 +94,7 @@ fun AppearanceScreen(
                 summary = "COUI 皮肤 + 跟随系统壁纸取色",
                 onClick = {
                     appearancePrefs.reset()
+                    onFrostedChange(false)
                     onAppearanceChange(AppearanceSettings())
                 },
             )

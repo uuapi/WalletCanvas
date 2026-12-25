@@ -29,7 +29,11 @@ class StatusWidgetProvider : AppWidgetProvider() {
                 val text = buildString {
                     append(
                         when (status.state) {
-                            "active" -> "Hook 已挂载 · ${status.hookSites} 个位点"
+                            "active" ->
+                                if (status.replaceSites > 0) "Hook 已挂载 · ${status.replaceSites} 个位点"
+                                else "已挂载位点，但无可替换入口"
+                            "observing" -> "仅观察位点 · 未替换卡面"
+                            "unconfigured" -> "尚未配置卡面入口"
                             "loading" -> "正在定位卡面入口"
                             "failed" -> "未挂载位点"
                             else -> "等待 Wallet 进程状态"

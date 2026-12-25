@@ -99,4 +99,32 @@ class ArtworkKeysTest {
         assertTrue(candidates.any { AutoHookSites.sameSignature(it, manual) })
         assertFalse(candidates.any { it.className.isEmpty() || it.methodName.isEmpty() })
     }
+
+    @Test
+    fun likelyArtworkUrl_acceptsImageFilesAndGoogleImageCdn() {
+        assertTrue(ArtworkKeys.isLikelyArtworkUrl("https://example.com/card/a.PNG?token=1"))
+        assertTrue(ArtworkKeys.isLikelyArtworkUrl("https://cdn.example.com/a/b.webp#frag"))
+        assertTrue(ArtworkKeys.isLikelyArtworkUrl("https://lh3.googleusercontent.com/abc123"))
+        assertTrue(ArtworkKeys.isLikelyArtworkUrl("https://play-lh.googleusercontent.com/xyz=w400-h300"))
+        assertTrue(ArtworkKeys.isLikelyArtworkUrl("https://lh3.ggpht.com/abc"))
+        assertTrue(ArtworkKeys.isLikelyArtworkUrl("https://googleusercontent.com/abc"))
+    }
+
+    @Test
+    fun likelyArtworkUrl_rejectsIconsPagesAndLocalFiles() {
+        assertFalse(ArtworkKeys.isLikelyArtworkUrl("https://www.google.com/"))
+        assertFalse(ArtworkKeys.isLikelyArtworkUrl("https://example.com/api/v1/cards?format=png"))
+        assertFalse(ArtworkKeys.isLikelyArtworkUrl("https://notgoogleusercontent.com/abc"))
+        assertFalse(ArtworkKeys.isLikelyArtworkUrl("file:///data/local/tmp/a.png"))
+        assertFalse(ArtworkKeys.isLikelyArtworkUrl("not a url"))
+        assertFalse(ArtworkKeys.isLikelyArtworkUrl(""))
+    }
+
+    @Test
+    fun autoHookOffersOnlyPassiveObserveSiteWithObserveContext() {
+        val passive = AutoHookSites.candidates().filter { it.replaceMode == "observe" }
+        assertTrue(passive.isNotEmpty())
+        assertTrue(passive.all { it.context == "observe" })
+        assertTrue(AutoHookSites.candidates().filter { it.replaceMode == "arg" }.all { it.context == "auto" })
+    }
 }
