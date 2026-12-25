@@ -2,16 +2,21 @@ package com.uuapi.walletcanvas.ui
 
 import com.uuapi.walletcanvas.R
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Column as FColumn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.uuapi.apkuikit.ApkUiKitText
 import com.uuapi.apkuikit.ApkUiTextRole
@@ -19,25 +24,62 @@ import com.uuapi.apkuikit.GroupCard
 import com.uuapi.apkuikit.SectionHeader
 import com.uuapi.apkuikit.SettingsActionRow
 import com.uuapi.apkuikit.StatusTag
-import com.uuapi.apkuikit.TopBarTitle
 import com.uuapi.apkuikit.theme.StatusLevel
+import com.uuapi.apkuikit.theme.statusColor
 import com.uuapi.walletcanvas.core.model.TimelineEvent
+import com.uuapi.walletcanvas.core.model.TimelineKind
 import com.uuapi.walletcanvas.core.state.StateStore
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int, onRefresh: () -> Unit) {
-    item(key = "timeline") {
-        val events = stateStore.events()
-        // Formatting is delegated to a non-composable helper to avoid non-observable locale reads.
+private data class TimelineStyle(
+    val label: String,
+    val icon: Int,
+    val level: StatusLevel,
+)
 
-        Spacer(Modifier.height(16.dp))
-        TopBarTitle("时间线", "记录换肤、还原、探测与状态变更")
+private fun styleOf(kind: TimelineKind): TimelineStyle = when (kind) {
+    TimelineKind.APPLY -> TimelineStyle("应用", R.drawable.ic_ui_palette, StatusLevel.OK)
+    TimelineKind.RESTORE -> TimelineStyle("还原", R.drawable.ic_ui_refresh, StatusLevel.INFO)
+    TimelineKind.DETECT -> TimelineStyle("探测", R.drawable.ic_ui_search, StatusLevel.INFO)
+    TimelineKind.STATUS -> TimelineStyle("状态", R.drawable.ic_ui_report, StatusLevel.UNKNOWN)
+    TimelineKind.BACKUP -> TimelineStyle("备份", R.drawable.ic_ui_download, StatusLevel.INFO)
+    TimelineKind.HOOK -> TimelineStyle("位点", R.drawable.ic_ui_code, StatusLevel.WARN)
+}
+
+private val SHA256_PATTERN = Regex("[0-9a-fA-F]{64}")
+
+/** Replaces raw content hashes with a short reference and keeps very long details (JSON snapshots) readable. */
+internal fun summarizeEventDetail(detail: String): String {
+    val shortened = SHA256_PATTERN.replace(detail) { it.value.take(10) + "…" }
+    val compact = shortened.replace(Regex("\\s*\\n\\s*"), " · ").replace(Regex("\\s{2,}"), " ").trim()
+    return if (compact.length > 180) compact.take(180) + "…" else compact
+}
+
+fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int, onRefresh: () -> Unit) {
+    // Formatting is delegated to non-composable helpers to avoid non-observable locale reads.
+    val events = stateStore.events()
+    item(key = "timeline-header") {
+        WcPageTitle("时间线", "记录换肤、还原、探测与状态变更")
+        Spacer(Modifier.height(12.dp))
+        val latest = events.firstOrNull()
+        WcHero(
+            eyebrow = if (events.isEmpty()) "暂无记录" else "共 ${events.size} 条记录",
+            headline = latest?.title ?: "还没有时间线记录",
+            message = if (latest != null) {
+                "最近一次 · ${formatEventDateTime(latest.id)}"
+            } else {
+                "在卡片页应用一次卡面或运行自检后，事件会自动记录在这里"
+            },
+            level = if (events.isEmpty()) StatusLevel.UNKNOWN else StatusLevel.INFO,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
         Spacer(Modifier.height(12.dp))
         GroupCard {
             SettingsActionRow(
-                icon = R.drawable.ic_wc_delete,
+                icon = R.drawable.ic_ui_delete,
                 title = "清空本地时间线",
                 summary = "仅清除本应用记录，不影响卡面设计",
                 onClick = {
@@ -46,45 +88,87 @@ fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int, onRefres
                 },
             )
         }
-        Spacer(Modifier.height(16.dp))
-        SectionHeader("最近事件（${events.size}）")
-        if (events.isEmpty()) {
-            GroupCard {
-                GroupBlockColumn(Modifier.fillMaxWidth().padding(18.dp)) {
-                    ApkUiKitText("暂无事件，应用一次设计后会自动记录", role = ApkUiTextRole.Note)
+        Spacer(Modifier.height(4.dp))
+    }
+
+    if (events.isEmpty()) {
+        item(key = "timeline-empty") {
+            GroupCard(Modifier.padding(top = 12.dp)) {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(20.dp)) {
+                    ApkUiKitText("暂无事件", role = ApkUiTextRole.ActionLabel)
+                    Spacer(Modifier.height(4.dp))
+                    ApkUiKitText("应用设计、还原卡面、运行自愈巡检或导出配置后，这里会按天分组显示记录。", role = ApkUiTextRole.Note)
                 }
             }
-        } else {
-            events.forEach { event ->
-                EventCard(event)
-                Spacer(Modifier.height(8.dp))
+        }
+    } else {
+        val today = startOfDay(System.currentTimeMillis())
+        val yesterday = today - 24L * 60 * 60 * 1000
+        val grouped = events.groupBy { event ->
+            val day = startOfDay(event.id)
+            when (day) {
+                today -> "今天"
+                yesterday -> "昨天"
+                else -> formatEventDay(day)
             }
         }
-        Spacer(Modifier.height(96.dp))
+        grouped.forEach { (dayLabel, dayEvents) ->
+            item(key = "timeline-day-$dayLabel") { SectionHeader(dayLabel) }
+            items(dayEvents, key = { "timeline-${it.id}-${it.kind.name}" }) { event ->
+                EventCard(event)
+            }
+        }
     }
+    item(key = "timeline-footer") { Spacer(Modifier.height(104.dp)) }
 }
 
 @Composable
 private fun EventCard(event: TimelineEvent) {
-    GroupCard {
-        GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                ApkUiKitText(event.title, role = ApkUiTextRole.ActionLabel, modifier = Modifier.weight(1f))
-                StatusTag(event.kind.name, StatusLevel.INFO)
+    val style = styleOf(event.kind)
+    val scheme = MaterialTheme.colorScheme
+    val tone: Color = when (style.level) {
+        StatusLevel.OK -> statusColor(StatusLevel.OK)
+        StatusLevel.WARN -> statusColor(StatusLevel.WARN)
+        else -> scheme.primary
+    }
+    GroupCard(Modifier.padding(bottom = 10.dp)) {
+        GroupBlockColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                WcIconBadge(icon = style.icon, tint = tone, size = 38.dp, iconSize = 20.dp)
+                Spacer(Modifier.width(12.dp))
+                FColumn(Modifier.weight(1f)) {
+                    ApkUiKitText(event.title, role = ApkUiTextRole.ActionLabel, modifier = Modifier.padding(top = 2.dp))
+                    Spacer(Modifier.height(2.dp))
+                    ApkUiKitText(formatEventTime(event.id), role = ApkUiTextRole.Note)
+                }
+                Spacer(Modifier.width(8.dp))
+                StatusTag(style.label, style.level)
             }
             if (event.detail.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                ApkUiKitText(event.detail, role = ApkUiTextRole.Note)
+                Spacer(Modifier.height(8.dp))
+                ApkUiKitText(
+                    summarizeEventDetail(event.detail),
+                    role = ApkUiTextRole.Note,
+                    modifier = Modifier.padding(start = 50.dp),
+                )
             }
-            Spacer(Modifier.height(4.dp))
-            ApkUiKitText(formatEventTime(event.id), role = ApkUiTextRole.Note)
         }
     }
 }
 
+private fun startOfDay(timestamp: Long): Long = Calendar.getInstance().apply {
+    timeInMillis = timestamp
+    set(Calendar.HOUR_OF_DAY, 0)
+    set(Calendar.MINUTE, 0)
+    set(Calendar.SECOND, 0)
+    set(Calendar.MILLISECOND, 0)
+}.timeInMillis
+
 private fun formatEventTime(timestamp: Long): String =
-    SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(timestamp))
+    SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(timestamp))
+
+private fun formatEventDateTime(timestamp: Long): String =
+    SimpleDateFormat("M月d日 HH:mm", Locale.getDefault()).format(Date(timestamp))
+
+private fun formatEventDay(dayStart: Long): String =
+    SimpleDateFormat("M月d日 EEEE", Locale.getDefault()).format(Date(dayStart))

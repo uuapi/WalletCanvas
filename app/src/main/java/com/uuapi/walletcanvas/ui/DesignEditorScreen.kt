@@ -12,22 +12,22 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -48,10 +49,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.uuapi.apkuikit.ApkUiKitText
 import com.uuapi.apkuikit.ApkUiTextRole
+import com.uuapi.apkuikit.SegmentedTabs
 import com.uuapi.apkuikit.StyleBottomSheet
 import com.uuapi.apkuikit.StyleButton
+import com.uuapi.apkuikit.StyleChip
 import com.uuapi.apkuikit.StyleColorPicker
+import com.uuapi.apkuikit.StyleSlider
+import com.uuapi.apkuikit.StyleSliderRow
+import com.uuapi.apkuikit.StyleSwitch
+import com.uuapi.apkuikit.StyleTextField
 import com.uuapi.apkuikit.ToastHostState
+import com.uuapi.walletcanvas.R
 import com.uuapi.walletcanvas.core.artwork.ArtworkComposer
 import com.uuapi.walletcanvas.core.artwork.DesignCatalog
 import com.uuapi.walletcanvas.core.model.ApplyResult
@@ -380,77 +388,131 @@ fun DesignEditorScreen(
         }
     }
 
-    StyleBottomSheet(title = "编辑卡面 · $cardLabel", onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-            preview?.let { image ->
-                Image(
-                    bitmap = image,
-                    contentDescription = "卡面预览",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().height(170.dp),
-                )
-                Spacer(Modifier.height(10.dp))
-            } ?: run {
-                ApkUiKitText("正在生成预览…", role = ApkUiTextRole.Note)
-                Spacer(Modifier.height(10.dp))
-            }
-
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                ApkUiKitText("底图", role = ApkUiTextRole.Note, modifier = Modifier.weight(1f))
-                TextButton(onClick = { undo() }, enabled = undoStack.isNotEmpty()) { Text("撤销") }
-                TextButton(onClick = { redo() }, enabled = redoStack.isNotEmpty()) { Text("重做") }
-                TextButton(onClick = {
-                    favorites = stateStore.toggleFavoriteTemplate(templateId)
-                }) { Text(if (templateId in favorites) "★ 已收藏" else "☆ 收藏") }
-            }
-            Spacer(Modifier.height(4.dp))
-            val orderedIds = remember(favorites, recent) {
-                val favs = favorites.filter { it in DesignCatalog.ids }
-                val recents = recent.filter { it in DesignCatalog.ids && it !in favs }
-                (favs + recents + DesignCatalog.ids.filter { it !in favs && it !in recents }).distinct()
-            }
-            orderedIds.chunked(4).forEach { rowIds ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    rowIds.forEach { id ->
-                        val selected = photoPath == null && templateId == id
-                        val label = (if (id in favorites) "★" else "") + DesignCatalog.label(id).take(4)
-                        if (selected) {
-                            Button(
-                                onClick = {
-                                    pushUndo(); templateId = id; photoPath = null
-                                    stateStore.markTemplateUsed(id); recent = stateStore.recentTemplates
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) { Text(label, maxLines = 1) }
-                        } else {
-                            OutlinedButton(
-                                onClick = {
-                                    pushUndo(); templateId = id; photoPath = null
-                                    stateStore.markTemplateUsed(id); recent = stateStore.recentTemplates
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) { Text(label, maxLines = 1) }
+    val shortLabel = cardLabel.let { if (it.length > 16) it.take(14) + "…" else it }
+    StyleBottomSheet(title = "编辑卡面 · $shortLabel", onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth()) {
+            // ---- live preview framed by the brand gradient ----
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(WcBrandBrush).padding(10.dp)) {
+                Box(
+                    Modifier.fillMaxWidth().aspectRatio(1.586f).clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val image = preview
+                    if (image != null) {
+                        Image(
+                            bitmap = image,
+                            contentDescription = "卡面预览",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                        )
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            WcSpinner(size = 26, color = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.height(6.dp))
+                            ApkUiKitText("正在生成预览…", role = ApkUiTextRole.Note)
                         }
                     }
-                    repeat(4 - rowIds.size) { Spacer(Modifier.weight(1f)) }
+                    Box(
+                        Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.42f)).padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        WcHeroTag(
+                            when {
+                                showOriginal && originalPath != null -> "原图对比"
+                                photoPath != null -> "照片底图"
+                                else -> "模板 · ${DesignCatalog.label(templateId)}"
+                            },
+                        )
+                    }
                 }
-                Spacer(Modifier.height(6.dp))
             }
-            if (templateId == "gradient" && photoPath == null) {
-                ApkUiKitText("起始色", role = ApkUiTextRole.Note)
-                StyleColorPicker(color = Color(gradientStart), onColorChange = { gradientStart = it.toArgb() })
-                ApkUiKitText("结束色", role = ApkUiTextRole.Note)
-                StyleColorPicker(color = Color(gradientEnd), onColorChange = { gradientEnd = it.toArgb() })
-                ApkUiKitText("渐变角度 ${gradientAngle.toInt()}°", role = ApkUiTextRole.Note)
-                Slider(
-                    value = gradientAngle,
-                    onValueChange = { beginSlider(); gradientAngle = it },
-                    onValueChangeFinished = { endSlider() },
-                    valueRange = 0f..360f,
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                StyleButton(
+                    text = "撤销",
+                    icon = R.drawable.ic_ui_back,
+                    enabled = undoStack.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                    onClick = { undo() },
+                )
+                StyleButton(
+                    text = "重做",
+                    icon = R.drawable.ic_ui_refresh,
+                    enabled = redoStack.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                    onClick = { redo() },
+                )
+                StyleButton(
+                    text = if (templateId in favorites) "已收藏" else "收藏",
+                    icon = R.drawable.ic_ui_star,
+                    primary = templateId in favorites,
+                    modifier = Modifier.weight(1f),
+                    onClick = { favorites = stateStore.toggleFavoriteTemplate(templateId) },
                 )
             }
+
+            EditorSection("底图模板")
+            WcPanel {
+                val orderedIds = remember(favorites, recent) {
+                    val favs = favorites.filter { it in DesignCatalog.ids }
+                    val recents = recent.filter { it in DesignCatalog.ids && it !in favs }
+                    (favs + recents + DesignCatalog.ids.filter { it !in favs && it !in recents }).distinct()
+                }
+                WcTemplateGrid(
+                    templateIds = orderedIds,
+                    selected = { photoPath == null && templateId == it },
+                    badgeOf = { id ->
+                        when {
+                            id in favorites -> "★ 收藏"
+                            id in recent.take(3) -> "最近"
+                            else -> null
+                        }
+                    },
+                    onPick = { id ->
+                        pushUndo()
+                        templateId = id
+                        photoPath = null
+                        stateStore.markTemplateUsed(id)
+                        recent = stateStore.recentTemplates
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
+                ApkUiKitText(
+                    if (photoPath != null) "当前底图：本地照片（Lanczos3 缩放）"
+                    else "当前底图：内置模板 ${DesignCatalog.label(templateId)}",
+                    role = ApkUiTextRole.Note,
+                )
+            }
+
+            if (templateId == "gradient" && photoPath == null) {
+                EditorSection("渐变参数")
+                WcPanel {
+                    ApkUiKitText("起始色", role = ApkUiTextRole.Note)
+                    Spacer(Modifier.height(4.dp))
+                    StyleColorPicker(color = Color(gradientStart), onColorChange = { gradientStart = it.toArgb() })
+                    Spacer(Modifier.height(8.dp))
+                    ApkUiKitText("结束色", role = ApkUiTextRole.Note)
+                    Spacer(Modifier.height(4.dp))
+                    StyleColorPicker(color = Color(gradientEnd), onColorChange = { gradientEnd = it.toArgb() })
+                    Spacer(Modifier.height(8.dp))
+                    EditorSlider(
+                        label = "渐变角度",
+                        valueText = "${gradientAngle.toInt()}°",
+                        value = gradientAngle,
+                        range = 0f..360f,
+                        onChange = { gradientAngle = it },
+                        onBegin = { beginSlider() },
+                        onFinish = { endSlider() },
+                    )
+                }
+            }
             if (tintColor != 0) {
-                OutlinedButton(
+                Spacer(Modifier.height(10.dp))
+                StyleButton(
+                    text = "用照片主色一键生成双色渐变",
+                    icon = R.drawable.ic_ui_palette,
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         pushUndo()
                         gradientStart = tintColor
@@ -459,87 +521,93 @@ fun DesignEditorScreen(
                         photoPath = null
                         toast.success("已用照片主色生成渐变模板")
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("用照片主色一键生成双色渐变") }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = { picker.launch("image/*") },
-                    modifier = Modifier.weight(1f),
-                ) { Text(if (photoPath == null) "导入照片" else "更换照片") }
-                OutlinedButton(
-                    onClick = { showLibrary = true },
-                    modifier = Modifier.weight(1f),
-                ) { Text("素材库") }
-                if (photoPath != null) {
-                    OutlinedButton(
-                        onClick = { photoPath = null },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("改回模板") }
-                }
-            }
-            if (photoPath != null) {
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = { pushUndo(); photoRotation = (photoRotation + 90) % 360 },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("旋转 90°（$photoRotation°）") }
-                    OutlinedButton(
-                        onClick = { pushUndo(); photoFlip = !photoFlip },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(if (photoFlip) "已水平翻转" else "水平翻转") }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            ApkUiKitText(
-                if (photoPath != null) "当前底图：本地照片（Lanczos3 缩放）" else "当前底图：内置模板 $templateId",
-                role = ApkUiTextRole.Note,
-            )
-            Spacer(Modifier.height(12.dp))
-
-            ApkUiKitText("亮度 ${"%.2f".format(brightness)}", role = ApkUiTextRole.Note)
-            Slider(
-                value = brightness,
-                onValueChange = { beginSlider(); brightness = it },
-                onValueChangeFinished = { endSlider() },
-                valueRange = 0.5f..1.5f,
-            )
-            ApkUiKitText("阴影 ${"%.2f".format(shade)}", role = ApkUiTextRole.Note)
-            Slider(
-                value = shade,
-                onValueChange = { beginSlider(); shade = it },
-                onValueChangeFinished = { endSlider() },
-                valueRange = 0f..0.6f,
-            )
-            Spacer(Modifier.height(8.dp))
-
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    ApkUiKitText("显示卡名", role = ApkUiTextRole.ActionLabel)
-                    ApkUiKitText("在卡面左下角叠加文字", role = ApkUiTextRole.Note)
-                }
-                Switch(checked = showName, onCheckedChange = { showName = it })
-            }
-            if (showName) {
-                OutlinedTextField(
-                    value = cardName,
-                    onValueChange = { cardName = it.take(24) },
-                    label = { Text("卡名文字") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    ApkUiKitText("保留原卡徽标与圆角", role = ApkUiTextRole.ActionLabel)
-                    ApkUiKitText("下载原卡图，保留顶部徽标区域并作为圆角遮罩", role = ApkUiTextRole.Note)
+
+            EditorSection("照片底图")
+            WcPanel {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    StyleButton(
+                        text = if (photoPath == null) "导入照片" else "更换照片",
+                        modifier = Modifier.weight(1f),
+                        onClick = { picker.launch("image/*") },
+                    )
+                    StyleButton(
+                        text = "素材库",
+                        modifier = Modifier.weight(1f),
+                        onClick = { showLibrary = true },
+                    )
+                    if (photoPath != null) {
+                        StyleButton(
+                            text = "改回模板",
+                            modifier = Modifier.weight(1f),
+                            onClick = { photoPath = null },
+                        )
+                    }
                 }
-                Switch(
+                if (photoPath != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        StyleButton(
+                            text = "旋转（$photoRotation°）",
+                            modifier = Modifier.weight(1f),
+                            onClick = { pushUndo(); photoRotation = (photoRotation + 90) % 360 },
+                        )
+                        StyleButton(
+                            text = if (photoFlip) "已水平翻转" else "水平翻转",
+                            modifier = Modifier.weight(1f),
+                            onClick = { pushUndo(); photoFlip = !photoFlip },
+                        )
+                    }
+                }
+            }
+
+            EditorSection("明暗与卡名")
+            WcPanel {
+                EditorSlider(
+                    label = "亮度",
+                    valueText = "%.2f".format(brightness),
+                    value = brightness,
+                    range = 0.5f..1.5f,
+                    onChange = { brightness = it },
+                    onBegin = { beginSlider() },
+                    onFinish = { endSlider() },
+                )
+                EditorSlider(
+                    label = "阴影",
+                    valueText = "%.2f".format(shade),
+                    value = shade,
+                    range = 0f..0.6f,
+                    onChange = { shade = it },
+                    onBegin = { beginSlider() },
+                    onFinish = { endSlider() },
+                )
+                Spacer(Modifier.height(4.dp))
+                EditorSwitchRow(
+                    title = "显示卡名",
+                    summary = "在卡面左下角叠加文字",
+                    checked = showName,
+                    onChange = { showName = it },
+                )
+                if (showName) {
+                    Spacer(Modifier.height(6.dp))
+                    StyleTextField(
+                        value = cardName,
+                        onValueChange = { cardName = it.take(24) },
+                        label = "卡名文字",
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            EditorSection("原卡徽标与圆角")
+            WcPanel {
+                EditorSwitchRow(
+                    title = "保留原卡徽标与圆角",
+                    summary = "下载原卡图，保留顶部徽标区域并作为圆角遮罩",
                     checked = preserveOriginal,
-                    onCheckedChange = { enabled ->
+                    onChange = { enabled ->
                         if (!enabled) {
                             preserveOriginal = false
                         } else {
@@ -561,280 +629,364 @@ fun DesignEditorScreen(
                         }
                     },
                 )
-            }
-            if (preserveOriginal && originalPath != null) {
-                ApkUiKitText("徽标保留比例 ${(badgeTopFraction * 100).toInt()}%", role = ApkUiTextRole.Note)
-                Slider(
-                    value = badgeTopFraction,
-                    onValueChange = { beginSlider(); badgeTopFraction = it },
-                    onValueChangeFinished = { endSlider() },
-                    valueRange = 0.08f..0.5f,
-                )
-            }
-            if (originalPath != null) {
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        ApkUiKitText("预览原图", role = ApkUiTextRole.ActionLabel)
-                        ApkUiKitText("切换查看下载的原始卡面，便于对比徽标与圆角", role = ApkUiTextRole.Note)
-                    }
-                    Switch(checked = showOriginal, onCheckedChange = { showOriginal = it })
+                if (preserveOriginal && originalPath != null) {
+                    Spacer(Modifier.height(6.dp))
+                    EditorSlider(
+                        label = "徽标保留比例",
+                        valueText = "${(badgeTopFraction * 100).toInt()}%",
+                        value = badgeTopFraction,
+                        range = 0.08f..0.5f,
+                        onChange = { badgeTopFraction = it },
+                        onBegin = { beginSlider() },
+                        onFinish = { endSlider() },
+                    )
                 }
-            }
-            if (tintColor != 0) {
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        ApkUiKitText("叠加照片主色", role = ApkUiTextRole.ActionLabel)
-                        ApkUiKitText("提取的主色 #%06X".format(tintColor and 0xFFFFFF), role = ApkUiTextRole.Note)
-                    }
-                    Switch(checked = tintEnabled, onCheckedChange = { tintEnabled = it })
+                if (originalPath != null) {
+                    Spacer(Modifier.height(4.dp))
+                    EditorSwitchRow(
+                        title = "预览原图",
+                        summary = "切换查看下载的原始卡面，便于对比徽标与圆角",
+                        checked = showOriginal,
+                        onChange = { showOriginal = it },
+                    )
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    ApkUiKitText("相似卡防混淆色标", role = ApkUiTextRole.ActionLabel)
-                    ApkUiKitText("按卡片自动生成右上角彩色标记，同银行多卡可区分", role = ApkUiTextRole.Note)
-                }
-                Switch(checked = accent, onCheckedChange = { accent = it })
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    ApkUiKitText("卡面光泽", role = ApkUiTextRole.ActionLabel)
-                    ApkUiKitText("叠加斜向高光带", role = ApkUiTextRole.Note)
-                }
-                Switch(checked = shine, onCheckedChange = { shine = it })
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    ApkUiKitText("卡面描边", role = ApkUiTextRole.ActionLabel)
-                    ApkUiKitText("沿圆角边缘绘制描边", role = ApkUiTextRole.Note)
-                }
-                Switch(
-                    checked = borderColor != 0,
-                    onCheckedChange = { enabled -> borderColor = if (enabled) -1 else 0 },
-                )
-            }
-            if (borderColor != 0) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        -1 to "白", 0xFF111827.toInt() to "黑", 0xFFF59E0B.toInt() to "金",
-                        0xFF3B82F6.toInt() to "蓝", 0xFFEC4899.toInt() to "粉",
-                    ).forEach { (color, label) ->
-                        TextButton(onClick = { borderColor = color }) { Text(label) }
-                    }
-                }
-                ApkUiKitText("描边宽度 ${"%.3f".format(borderWidth)}", role = ApkUiTextRole.Note)
-                Slider(
-                    value = borderWidth,
-                    onValueChange = { beginSlider(); borderWidth = it },
-                    onValueChangeFinished = { endSlider() },
-                    valueRange = 0.004f..0.03f,
-                )
             }
 
-            Spacer(Modifier.height(12.dp))
-            ApkUiKitText("图层（${layers.size}）", role = ApkUiTextRole.Note)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = {
-                        pushUndo()
-                        layers = layers + LayerSpec(name = "文字", kind = "text", text = "TEXT", x = 0.07f, y = 0.2f, size = 0.07f, color = -1)
-                        selectedLayer = layers.lastIndex
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text("加文字") }
-                OutlinedButton(
-                    onClick = {
-                        pushUndo()
-                        layers = layers + LayerSpec(name = "色块", kind = "shape", x = 0.1f, y = 0.75f, color = -1)
-                        selectedLayer = layers.lastIndex
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text("加色块") }
-                OutlinedButton(
-                    onClick = {
-                        pushUndo()
-                        layers = layers + LayerSpec(name = "圆点", kind = "dot", x = 0.86f, y = 0.8f, color = -1)
-                        selectedLayer = layers.lastIndex
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text("加圆点") }
-                OutlinedButton(
-                    onClick = { stickerPicker.launch("image/*") },
-                    modifier = Modifier.weight(1f),
-                ) { Text("加贴纸") }
+            EditorSection("色彩与质感")
+            WcPanel {
+                if (tintColor != 0) {
+                    EditorSwitchRow(
+                        title = "叠加照片主色",
+                        summary = "提取的主色 #%06X".format(tintColor and 0xFFFFFF),
+                        checked = tintEnabled,
+                        onChange = { tintEnabled = it },
+                    )
+                }
+                EditorSwitchRow(
+                    title = "相似卡防混淆色标",
+                    summary = "按卡片自动生成右上角彩色标记，同银行多卡可区分",
+                    checked = accent,
+                    onChange = { accent = it },
+                )
+                EditorSwitchRow(
+                    title = "卡面光泽",
+                    summary = "叠加斜向高光带",
+                    checked = shine,
+                    onChange = { shine = it },
+                )
+                EditorSwitchRow(
+                    title = "卡面描边",
+                    summary = "沿圆角边缘绘制描边",
+                    checked = borderColor != 0,
+                    onChange = { enabled -> borderColor = if (enabled) -1 else 0 },
+                )
+                if (borderColor != 0) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(
+                            -1 to "白", 0xFF111827.toInt() to "黑", 0xFFF59E0B.toInt() to "金",
+                            0xFF3B82F6.toInt() to "蓝", 0xFFEC4899.toInt() to "粉",
+                        ).forEach { (color, label) ->
+                            StyleChip(text = label, selected = borderColor == color, onClick = { borderColor = color })
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    EditorSlider(
+                        label = "描边宽度",
+                        valueText = "%.3f".format(borderWidth),
+                        value = borderWidth,
+                        range = 0.004f..0.03f,
+                        onChange = { borderWidth = it },
+                        onBegin = { beginSlider() },
+                        onFinish = { endSlider() },
+                    )
+                }
             }
-            layers.forEachIndexed { index, layer ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { selectedLayer = index }) {
-                        Text(
-                            (if (selectedLayer == index) "● " else "○ ") +
+
+            EditorSection("图层（${layers.size}）")
+            WcPanel {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    StyleButton(
+                        text = "文字",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            pushUndo()
+                            layers = layers + LayerSpec(name = "文字", kind = "text", text = "TEXT", x = 0.07f, y = 0.2f, size = 0.07f, color = -1)
+                            selectedLayer = layers.lastIndex
+                        },
+                    )
+                    StyleButton(
+                        text = "色块",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            pushUndo()
+                            layers = layers + LayerSpec(name = "色块", kind = "shape", x = 0.1f, y = 0.75f, color = -1)
+                            selectedLayer = layers.lastIndex
+                        },
+                    )
+                    StyleButton(
+                        text = "圆点",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            pushUndo()
+                            layers = layers + LayerSpec(name = "圆点", kind = "dot", x = 0.86f, y = 0.8f, color = -1)
+                            selectedLayer = layers.lastIndex
+                        },
+                    )
+                    StyleButton(
+                        text = "贴纸",
+                        modifier = Modifier.weight(1f),
+                        onClick = { stickerPicker.launch("image/*") },
+                    )
+                }
+                if (layers.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    ApkUiKitText("还没有图层；点上面的按钮添加文字、色块、圆点或贴纸", role = ApkUiTextRole.Note)
+                }
+                layers.forEachIndexed { index, layer ->
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        StyleChip(
+                            text = (if (selectedLayer == index) "● " else "○ ") +
                                 "${layer.name.ifBlank { layer.kind }} ${layer.text.take(8)}",
-                            style = MaterialTheme.typography.bodySmall,
+                            selected = selectedLayer == index,
+                            onClick = { selectedLayer = index },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        StyleButton(
+                            text = "删除",
+                            icon = R.drawable.ic_ui_delete,
+                            onClick = {
+                                layers = layers.filterIndexed { i, _ -> i != index }
+                                if (selectedLayer == index) selectedLayer = -1
+                                else if (selectedLayer > index) selectedLayer--
+                            },
                         )
                     }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = {
-                        layers = layers.filterIndexed { i, _ -> i != index }
-                        if (selectedLayer == index) selectedLayer = -1
-                        else if (selectedLayer > index) selectedLayer--
-                    }) { Text("删除") }
                 }
             }
             if (selectedLayer in layers.indices) {
                 val layer = layers[selectedLayer]
-                ApkUiKitText("X ${"%.2f".format(layer.x)}", role = ApkUiTextRole.Note)
-                Slider(value = layer.x, onValueChange = { v -> updateLayer { it.copy(x = v) } }, valueRange = 0f..1f)
-                ApkUiKitText("Y ${"%.2f".format(layer.y)}", role = ApkUiTextRole.Note)
-                Slider(value = layer.y, onValueChange = { v -> updateLayer { it.copy(y = v) } }, valueRange = 0f..1f)
-                ApkUiKitText("缩放 ${"%.2f".format(layer.scale)}", role = ApkUiTextRole.Note)
-                Slider(value = layer.scale, onValueChange = { v -> updateLayer { it.copy(scale = v) } }, valueRange = 0.3f..3f)
-                ApkUiKitText("透明 ${"%.2f".format(layer.alpha)}", role = ApkUiTextRole.Note)
-                Slider(value = layer.alpha, onValueChange = { v -> updateLayer { it.copy(alpha = v) } }, valueRange = 0f..1f)
-                ApkUiKitText("旋转 ${layer.rotation.toInt()}°", role = ApkUiTextRole.Note)
-                Slider(value = layer.rotation, onValueChange = { v -> updateLayer { it.copy(rotation = v) } }, valueRange = 0f..360f)
-                if (layer.kind == "image") {
-                    ApkUiKitText("贴纸图层：用 X / Y / 缩放 / 旋转 / 透明调整位置与大小", role = ApkUiTextRole.Note)
-                }
-                if (layer.kind == "text") {
-                    OutlinedTextField(
-                        value = layer.text,
-                        onValueChange = { v -> updateLayer { it.copy(text = v.take(24)) } },
-                        label = { Text("图层文字") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                Spacer(Modifier.height(8.dp))
+                WcPanel {
+                    StyleSliderRow(
+                        label = "横向位置",
+                        valueText = "%.2f".format(layer.x),
+                        value = layer.x,
+                        onValueChange = { v -> updateLayer { it.copy(x = v) } },
+                        valueRange = 0f..1f,
                     )
-                    ApkUiKitText("字号 ${"%.2f".format(layer.size)}", role = ApkUiTextRole.Note)
-                    Slider(value = layer.size, onValueChange = { v -> updateLayer { it.copy(size = v) } }, valueRange = 0.03f..0.15f)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        ApkUiKitText("粗体", role = ApkUiTextRole.Note, modifier = Modifier.weight(1f))
-                        Switch(checked = layer.bold, onCheckedChange = { v -> updateLayer { it.copy(bold = v) } })
+                    StyleSliderRow(
+                        label = "纵向位置",
+                        valueText = "%.2f".format(layer.y),
+                        value = layer.y,
+                        onValueChange = { v -> updateLayer { it.copy(y = v) } },
+                        valueRange = 0f..1f,
+                    )
+                    StyleSliderRow(
+                        label = "缩放",
+                        valueText = "%.2f".format(layer.scale),
+                        value = layer.scale,
+                        onValueChange = { v -> updateLayer { it.copy(scale = v) } },
+                        valueRange = 0.3f..3f,
+                    )
+                    StyleSliderRow(
+                        label = "不透明度",
+                        valueText = "%.2f".format(layer.alpha),
+                        value = layer.alpha,
+                        onValueChange = { v -> updateLayer { it.copy(alpha = v) } },
+                        valueRange = 0f..1f,
+                    )
+                    StyleSliderRow(
+                        label = "旋转",
+                        valueText = "${layer.rotation.toInt()}°",
+                        value = layer.rotation,
+                        onValueChange = { v -> updateLayer { it.copy(rotation = v) } },
+                        valueRange = 0f..360f,
+                    )
+                    if (layer.kind == "image") {
+                        Spacer(Modifier.height(4.dp))
+                        ApkUiKitText("贴纸图层：用上面的位置 / 缩放 / 旋转 / 不透明度调整位置与大小", role = ApkUiTextRole.Note)
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        ApkUiKitText("文字阴影", role = ApkUiTextRole.Note, modifier = Modifier.weight(1f))
-                        Switch(checked = layer.shadow, onCheckedChange = { v -> updateLayer { it.copy(shadow = v) } })
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf("left" to "左对齐", "center" to "居中", "right" to "右对齐").forEach { (value, label) ->
-                            if (layer.align == value) {
-                                Button(onClick = { updateLayer { it.copy(align = value) } }, modifier = Modifier.weight(1f)) { Text(label) }
-                            } else {
-                                OutlinedButton(onClick = { updateLayer { it.copy(align = value) } }, modifier = Modifier.weight(1f)) { Text(label) }
-                            }
+                    if (layer.kind == "text") {
+                        Spacer(Modifier.height(8.dp))
+                        StyleTextField(
+                            value = layer.text,
+                            onValueChange = { v -> updateLayer { it.copy(text = v.take(24)) } },
+                            label = "图层文字",
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        StyleSliderRow(
+                            label = "字号",
+                            valueText = "%.2f".format(layer.size),
+                            value = layer.size,
+                            onValueChange = { v -> updateLayer { it.copy(size = v) } },
+                            valueRange = 0.03f..0.15f,
+                        )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            ApkUiKitText("粗体", role = ApkUiTextRole.Note, modifier = Modifier.weight(1f))
+                            StyleSwitch(checked = layer.bold, onCheckedChange = { v -> updateLayer { it.copy(bold = v) } })
                         }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf("sans" to "无衬线", "serif" to "衬线", "monospace" to "等宽", "cursive" to "手写").forEach { (value, label) ->
-                            if (layer.typeface == value) {
-                                Button(onClick = { updateLayer { it.copy(typeface = value) } }, modifier = Modifier.weight(1f)) { Text(label, maxLines = 1) }
-                            } else {
-                                OutlinedButton(onClick = { updateLayer { it.copy(typeface = value) } }, modifier = Modifier.weight(1f)) { Text(label, maxLines = 1) }
-                            }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            ApkUiKitText("文字阴影", role = ApkUiTextRole.Note, modifier = Modifier.weight(1f))
+                            StyleSwitch(checked = layer.shadow, onCheckedChange = { v -> updateLayer { it.copy(shadow = v) } })
                         }
+                        Spacer(Modifier.height(8.dp))
+                        ApkUiKitText("对齐", role = ApkUiTextRole.Note)
+                        Spacer(Modifier.height(4.dp))
+                        val aligns = listOf("left" to "左对齐", "center" to "居中", "right" to "右对齐")
+                        SegmentedTabs(
+                            options = aligns.map { it.second },
+                            selectedIndex = aligns.indexOfFirst { it.first == layer.align }.coerceAtLeast(0),
+                            onSelect = { idx -> updateLayer { it.copy(align = aligns[idx].first) } },
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        ApkUiKitText("字体", role = ApkUiTextRole.Note)
+                        Spacer(Modifier.height(4.dp))
+                        val fonts = listOf("sans" to "无衬线", "serif" to "衬线", "monospace" to "等宽", "cursive" to "手写")
+                        SegmentedTabs(
+                            options = fonts.map { it.second },
+                            selectedIndex = fonts.indexOfFirst { it.first == layer.typeface }.coerceAtLeast(0),
+                            onSelect = { idx -> updateLayer { it.copy(typeface = fonts[idx].first) } },
+                        )
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        -1 to "白", 0xFF111827.toInt() to "黑", 0xFFEF4444.toInt() to "红",
-                        0xFF3B82F6.toInt() to "蓝", 0xFF22C55E.toInt() to "绿", 0xFFF59E0B.toInt() to "橙",
-                    ).forEach { (color, label) ->
-                        TextButton(onClick = { updateLayer { it.copy(color = color) } }) { Text(label) }
+                    Spacer(Modifier.height(10.dp))
+                    ApkUiKitText("图层颜色", role = ApkUiTextRole.Note)
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(
+                            -1 to "白", 0xFF111827.toInt() to "黑", 0xFFEF4444.toInt() to "红",
+                            0xFF3B82F6.toInt() to "蓝", 0xFF22C55E.toInt() to "绿", 0xFFF59E0B.toInt() to "橙",
+                        ).forEach { (color, label) ->
+                            StyleChip(text = label, selected = layer.color == color, onClick = { updateLayer { it.copy(color = color) } })
+                        }
                     }
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-            ApkUiKitText("打码区域（${mosaicRects.size}）", role = ApkUiTextRole.Note)
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(
-                onClick = {
-                    mosaicRects = mosaicRects + MosaicRect()
-                    selectedMosaic = mosaicRects.lastIndex
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("添加打码区域（底图马赛克）") }
-            mosaicRects.forEachIndexed { index, rect ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { selectedMosaic = index }) {
-                        Text(
-                            (if (selectedMosaic == index) "● " else "○ ") +
+            EditorSection("打码区域（${mosaicRects.size}）")
+            WcPanel {
+                StyleButton(
+                    text = "添加打码区域（底图马赛克）",
+                    icon = R.drawable.ic_ui_lock,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        mosaicRects = mosaicRects + MosaicRect()
+                        selectedMosaic = mosaicRects.lastIndex
+                    },
+                )
+                if (mosaicRects.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    ApkUiKitText("还没有打码区域；适合遮住卡号、姓名等敏感信息", role = ApkUiTextRole.Note)
+                }
+                mosaicRects.forEachIndexed { index, rect ->
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        StyleChip(
+                            text = (if (selectedMosaic == index) "● " else "○ ") +
                                 "区域 ${index + 1} · ${"%.2f".format(rect.x)},${"%.2f".format(rect.y)}",
-                            style = MaterialTheme.typography.bodySmall,
+                            selected = selectedMosaic == index,
+                            onClick = { selectedMosaic = index },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        StyleButton(
+                            text = "删除",
+                            icon = R.drawable.ic_ui_delete,
+                            onClick = {
+                                mosaicRects = mosaicRects.filterIndexed { i, _ -> i != index }
+                                if (selectedMosaic == index) selectedMosaic = -1
+                                else if (selectedMosaic > index) selectedMosaic--
+                            },
                         )
                     }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = {
-                        mosaicRects = mosaicRects.filterIndexed { i, _ -> i != index }
-                        if (selectedMosaic == index) selectedMosaic = -1 else if (selectedMosaic > index) selectedMosaic--
-                    }) { Text("删除") }
                 }
             }
             if (selectedMosaic in mosaicRects.indices) {
                 val rect = mosaicRects[selectedMosaic]
-                ApkUiKitText("X ${"%.2f".format(rect.x)}", role = ApkUiTextRole.Note)
-                Slider(value = rect.x, onValueChange = { v -> updateMosaic { it.copy(x = v) } }, valueRange = 0f..1f)
-                ApkUiKitText("Y ${"%.2f".format(rect.y)}", role = ApkUiTextRole.Note)
-                Slider(value = rect.y, onValueChange = { v -> updateMosaic { it.copy(y = v) } }, valueRange = 0f..1f)
-                ApkUiKitText("宽 ${"%.2f".format(rect.w)}", role = ApkUiTextRole.Note)
-                Slider(value = rect.w, onValueChange = { v -> updateMosaic { it.copy(w = v) } }, valueRange = 0.05f..1f)
-                ApkUiKitText("高 ${"%.2f".format(rect.h)}", role = ApkUiTextRole.Note)
-                Slider(value = rect.h, onValueChange = { v -> updateMosaic { it.copy(h = v) } }, valueRange = 0.03f..1f)
+                Spacer(Modifier.height(8.dp))
+                WcPanel {
+                    StyleSliderRow(label = "横向位置", valueText = "%.2f".format(rect.x), value = rect.x, onValueChange = { v -> updateMosaic { it.copy(x = v) } }, valueRange = 0f..1f)
+                    StyleSliderRow(label = "纵向位置", valueText = "%.2f".format(rect.y), value = rect.y, onValueChange = { v -> updateMosaic { it.copy(y = v) } }, valueRange = 0f..1f)
+                    StyleSliderRow(label = "宽度", valueText = "%.2f".format(rect.w), value = rect.w, onValueChange = { v -> updateMosaic { it.copy(w = v) } }, valueRange = 0.05f..1f)
+                    StyleSliderRow(label = "高度", valueText = "%.2f".format(rect.h), value = rect.h, onValueChange = { v -> updateMosaic { it.copy(h = v) } }, valueRange = 0.03f..1f)
+                }
             }
 
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
+            EditorSection("配方与导出")
+            WcPanel {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    StyleButton(
+                        text = "复制配方",
+                        icon = R.drawable.ic_ui_copy,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val json = recipeToJson(currentSpec("recipe", System.currentTimeMillis()))
+                            copyToClipboard(context, json)
+                            toast.success("配方已复制到剪贴板")
+                        },
+                    )
+                    StyleButton(
+                        text = "粘贴配方",
+                        icon = R.drawable.ic_ui_download,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val text = readClipboard(context)
+                            val parsed = runCatching { parseRecipe(text) }.getOrNull()
+                            if (parsed == null) {
+                                toast.error("剪贴板里没有有效配方")
+                            } else {
+                                pushUndo()
+                                applyRecipe(parsed)
+                                toast.success("已导入配方")
+                            }
+                        },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                StyleButton(
+                    text = "分享配方链接",
+                    icon = R.drawable.ic_ui_share,
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         val json = recipeToJson(currentSpec("recipe", System.currentTimeMillis()))
-                        copyToClipboard(context, json)
-                        toast.success("配方已复制到剪贴板")
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text("复制配方") }
-                OutlinedButton(
-                    onClick = {
-                        val text = readClipboard(context)
-                        val parsed = runCatching { parseRecipe(text) }.getOrNull()
-                        if (parsed == null) {
-                            toast.error("剪贴板里没有有效配方")
-                        } else {
-                            pushUndo()
-                            applyRecipe(parsed)
-                            toast.success("已导入配方")
+                        val link = "walletcanvas://recipe?data=" + URLEncoder.encode(json, "UTF-8")
+                        runCatching {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, link)
+                            }
+                            context.startActivity(Intent.createChooser(send, "分享配方链接"))
                         }
                     },
-                    modifier = Modifier.weight(1f),
-                ) { Text("粘贴配方") }
+                )
+                Spacer(Modifier.height(8.dp))
+                StyleButton(
+                    text = "导出 PNG 到相册并分享",
+                    icon = R.drawable.ic_ui_download,
+                    primary = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { exportAndShare() },
+                )
             }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    val json = recipeToJson(currentSpec("recipe", System.currentTimeMillis()))
-                    val link = "walletcanvas://recipe?data=" + URLEncoder.encode(json, "UTF-8")
-                    runCatching {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, link)
-                        }
-                        context.startActivity(Intent.createChooser(send, "分享配方链接"))
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("分享配方链接（walletcanvas://recipe）") }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = { exportAndShare() },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("导出 PNG 到相册并分享") }
-            Spacer(Modifier.height(12.dp))
 
+            Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("取消") }
+                StyleButton(onClick = onDismiss, text = "取消", modifier = Modifier.weight(1f))
                 StyleButton(
                     text = if (busy) "正在应用…" else "保存并应用",
+                    icon = R.drawable.ic_ui_check,
+                    primary = true,
+                    loading = busy,
                     modifier = Modifier.weight(1f),
                     onClick = {
                         if (busy) return@StyleButton
@@ -870,6 +1022,67 @@ fun DesignEditorScreen(
         )
     }
 }
+
+@Composable
+private fun EditorSection(title: String) {
+    ApkUiKitText(
+        title,
+        role = ApkUiTextRole.ActionLabel,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.fillMaxWidth().padding(start = 6.dp, top = 18.dp, bottom = 8.dp),
+    )
+}
+
+/** Labelled slider that folds its drag into one undo step via [onBegin] / [onFinish]. */
+@Composable
+private fun EditorSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    onBegin: (() -> Unit)? = null,
+    onFinish: (() -> Unit)? = null,
+) {
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ApkUiKitText(label, role = ApkUiTextRole.Note, modifier = Modifier.weight(1f))
+            ApkUiKitText(valueText, role = ApkUiTextRole.Note)
+        }
+        StyleSlider(
+            value = value,
+            onValueChange = { onBegin?.invoke(); onChange(it) },
+            modifier = Modifier.fillMaxWidth(),
+            valueRange = range,
+            onValueChangeFinished = onFinish,
+        )
+    }
+}
+
+@Composable
+private fun EditorSwitchRow(
+    title: String,
+    summary: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            ApkUiKitText(title, role = ApkUiTextRole.ActionLabel)
+            ApkUiKitText(summary, role = ApkUiTextRole.Note)
+        }
+        Spacer(Modifier.width(10.dp))
+        StyleSwitch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
 
 internal fun recipeToJson(spec: DesignSpec): String = JSONObject().apply {
     put("templateId", spec.templateId.takeIf { it != "custom" } ?: "gradient")

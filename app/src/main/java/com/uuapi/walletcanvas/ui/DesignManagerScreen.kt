@@ -4,17 +4,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,11 +20,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.uuapi.apkuikit.ApkUiKitText
 import com.uuapi.apkuikit.ApkUiTextRole
 import com.uuapi.apkuikit.StyleBottomSheet
+import com.uuapi.apkuikit.StyleButton
+import com.uuapi.apkuikit.StyleTextField
 import com.uuapi.apkuikit.ToastHostState
+import com.uuapi.walletcanvas.R
+import com.uuapi.walletcanvas.core.artwork.DesignCatalog
 import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
@@ -92,67 +93,113 @@ fun DesignManagerScreen(
         }
     }
 
+    val config = configState
     StyleBottomSheet(title = "设计管理", onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxWidth()) {
+            WcHero(
+                eyebrow = "设计资产",
+                headline = if (config == null) "正在读取设计库…" else "共 ${config.designs.size} 个已保存设计",
+                message = "设计包只包含设计参数（JSON），不含照片与下载的原卡图；导入时同名 id 会自动加后缀。",
+                level = com.uuapi.apkuikit.theme.StatusLevel.INFO,
+            )
+            Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
+                StyleButton(
+                    text = "导出设计包",
+                    icon = R.drawable.ic_ui_download,
                     onClick = { exportLauncher.launch("walletcanvas-designs.json") },
                     modifier = Modifier.weight(1f),
-                ) { Text("导出设计包") }
-                OutlinedButton(
+                )
+                StyleButton(
+                    text = "导入设计包",
+                    icon = R.drawable.ic_ui_add,
                     onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
                     modifier = Modifier.weight(1f),
-                ) { Text("导入设计包") }
+                )
             }
-            Spacer(Modifier.height(8.dp))
-            ApkUiKitText("设计包只包含设计参数（JSON），不含照片与下载的原卡图；导入时同名 id 会自动加后缀。", role = ApkUiTextRole.Note)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
 
-            val config = configState
             if (config == null) {
                 ApkUiKitText("正在读取设计列表…", role = ApkUiTextRole.Note)
             } else if (config.designs.isEmpty()) {
-                ApkUiKitText("还没有保存过设计", role = ApkUiTextRole.Note)
+                WcPanel {
+                    Column(Modifier.fillMaxWidth()) {
+                        ApkUiKitText("还没有保存过设计", role = ApkUiTextRole.ActionLabel)
+                        Spacer(Modifier.height(2.dp))
+                        ApkUiKitText("在卡片页打开任意卡片 →「自定义设计」保存后会出现在这里", role = ApkUiTextRole.Note)
+                    }
+                }
             } else {
-                ApkUiKitText("已保存设计（${config.designs.size}）", role = ApkUiTextRole.Note)
-                Spacer(Modifier.height(6.dp))
                 config.designs.values.sortedByDescending { it.updatedAt }.forEach { spec ->
                     val usage = config.cards.values.count { card ->
                         card.listDesignId == spec.id || card.tapDesignId == spec.id || spec.id in card.rotateDesignIds
                     }
-                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(spec.name.ifBlank { spec.id }, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    "${spec.id} · ${spec.templateId} · 被 $usage 张卡引用",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            OutlinedButton(onClick = {
-                                renameId = if (renameId == spec.id) null else spec.id
-                                renameText = spec.name
-                            }) { Text(if (renameId == spec.id) "收起" else "重命名") }
-                            Spacer(Modifier.height(4.dp))
-                            OutlinedButton(onClick = { runAction { coordinator.deleteDesign(spec.id) } }) { Text("删除") }
-                        }
-                        if (renameId == spec.id) {
-                            Spacer(Modifier.height(4.dp))
+                    val builtinLabel = spec.templateId.takeIf { it.isNotBlank() }?.let { DesignCatalog.label(it) }
+                    WcPanel(Modifier.padding(bottom = 10.dp), contentPadding = PaddingValues(14.dp)) {
+                        Column(Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedTextField(
+                                WcCardArt(
+                                    spec = spec,
+                                    cardKey = "design|${spec.id}",
+                                    modifier = Modifier.width(84.dp),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    ApkUiKitText(
+                                        spec.name.ifBlank { spec.id },
+                                        role = ApkUiTextRole.ActionLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    ApkUiKitText(
+                                        (if (builtinLabel != null) "模板 $builtinLabel · " else "") + "被 $usage 张卡引用",
+                                        role = ApkUiTextRole.Note,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        StyleButton(
+                                            text = if (renameId == spec.id) "收起" else "重命名",
+                                            onClick = {
+                                                renameId = if (renameId == spec.id) null else spec.id
+                                                renameText = spec.name
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        StyleButton(
+                                            text = "删除",
+                                            onClick = {
+                                                if (renameId == spec.id) renameId = null
+                                                runAction { coordinator.deleteDesign(spec.id) }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                            if (renameId == spec.id) {
+                                Spacer(Modifier.height(10.dp))
+                                StyleTextField(
                                     value = renameText,
                                     onValueChange = { renameText = it.take(24) },
-                                    label = { Text("新名称") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f),
+                                    label = "新名称",
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
-                                OutlinedButton(onClick = {
-                                    val target = spec.id
-                                    val name = renameText
-                                    renameId = null
-                                    runAction { coordinator.renameDesign(target, name) }
-                                }) { Text("保存") }
+                                Spacer(Modifier.height(8.dp))
+                                StyleButton(
+                                    text = "保存名称",
+                                    icon = R.drawable.ic_ui_check,
+                                    primary = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        val target = spec.id
+                                        val name = renameText
+                                        renameId = null
+                                        runAction { coordinator.renameDesign(target, name) }
+                                    },
+                                )
                             }
                         }
                     }

@@ -2,8 +2,15 @@ package com.uuapi.walletcanvas.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,10 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -53,9 +59,12 @@ import com.uuapi.apkuikit.Pill
 import com.uuapi.apkuikit.SegmentedTabs
 import com.uuapi.apkuikit.SkeletonBlock
 import com.uuapi.apkuikit.StyleBottomSheet
+import com.uuapi.apkuikit.StyleButton
+import com.uuapi.apkuikit.StyleIcon
 import com.uuapi.apkuikit.StyleFilterChipRow
 import com.uuapi.apkuikit.StyleSearchField
 import com.uuapi.apkuikit.ToastHostState
+import com.uuapi.walletcanvas.R
 import com.uuapi.walletcanvas.core.library.CardLibrary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -224,7 +233,13 @@ fun LibraryScreen(
                         role = ApkUiTextRole.Note,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { loadCardentify(true) }, enabled = !loading) { Text("刷新列表") }
+                    StyleButton(
+                        text = "刷新列表",
+                        icon = R.drawable.ic_ui_refresh,
+                        enabled = !loading,
+                        loading = loading,
+                        onClick = { loadCardentify(true) },
+                    )
                 }
             } else {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -233,10 +248,14 @@ fun LibraryScreen(
                         role = ApkUiTextRole.Note,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(
-                        onClick = { searchCardArt() },
+                    StyleButton(
+                        text = "搜索",
+                        icon = R.drawable.ic_ui_search,
+                        primary = true,
                         enabled = !loading && query.isNotBlank(),
-                    ) { Text("搜索") }
+                        loading = loading,
+                        onClick = { searchCardArt() },
+                    )
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -341,12 +360,13 @@ private fun LibraryCardTile(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(scheme.surfaceContainerHigh)
+            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
             .clickable(enabled = !picking, onClick = onClick),
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1.58f)) {
-            LibraryThumb(url = item.thumbUrl, modifier = Modifier.fillMaxSize())
+            LibraryThumb(url = item.thumbUrl, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)))
             Pill(
                 text = item.source,
                 container = scheme.scrim.copy(alpha = 0.55f),
@@ -358,11 +378,7 @@ private fun LibraryCardTile(
                     modifier = Modifier.fillMaxSize().background(scheme.scrim.copy(alpha = 0.45f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.dp,
-                        color = scheme.inverseOnSurface,
-                    )
+                    WcSpinner(color = scheme.inverseOnSurface)
                 }
             }
         }
@@ -438,4 +454,23 @@ private fun decodeScaled(bytes: ByteArray, maxWidth: Int): Bitmap? {
     while (bounds.outWidth / (sample * 2) >= maxWidth) sample *= 2
     val opts = BitmapFactory.Options().apply { inSampleSize = sample }
     return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull()
+}
+
+
+/** Small rotating brand-coloured ring used as a lightweight loading indicator. */
+@Composable
+internal fun WcSpinner(size: Int = 22, color: Color = MaterialTheme.colorScheme.onPrimary) {
+    val transition = rememberInfiniteTransition(label = "wc-spinner")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+        label = "wc-spinner-angle",
+    )
+    StyleIcon(
+        icon = R.drawable.ic_ui_refresh,
+        contentDescription = null,
+        modifier = Modifier.size(size.dp).rotate(angle),
+        tint = color,
+    )
 }

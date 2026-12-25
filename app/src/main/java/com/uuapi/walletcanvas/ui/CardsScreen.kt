@@ -2,21 +2,23 @@ package com.uuapi.walletcanvas.ui
 
 import com.uuapi.walletcanvas.R
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Column as FColumn
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +29,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.uuapi.apkuikit.ApkUiKitText
 import com.uuapi.apkuikit.ApkUiTextRole
@@ -34,20 +38,24 @@ import com.uuapi.apkuikit.GroupCard
 import com.uuapi.apkuikit.RowDivider
 import com.uuapi.apkuikit.SectionHeader
 import com.uuapi.apkuikit.SegmentedTabs
-import com.uuapi.apkuikit.StyleChip
-import com.uuapi.apkuikit.StyleSearchField
 import com.uuapi.apkuikit.SettingsActionRow
 import com.uuapi.apkuikit.StatusTag
 import com.uuapi.apkuikit.StyleBottomSheet
 import com.uuapi.apkuikit.StyleButton
+import com.uuapi.apkuikit.StyleChip
+import com.uuapi.apkuikit.StyleIcon
+import com.uuapi.apkuikit.StyleSearchField
+import com.uuapi.apkuikit.StyleSwitch
+import com.uuapi.apkuikit.StyleTextField
 import com.uuapi.apkuikit.ToastHostState
-import com.uuapi.apkuikit.TopBarTitle
 import com.uuapi.apkuikit.theme.StatusLevel
 import com.uuapi.walletcanvas.core.artwork.DesignCatalog
 import com.uuapi.walletcanvas.core.discovery.ArtworkKeys
 import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.BridgeConfig
+import com.uuapi.walletcanvas.core.model.CardDesign
 import com.uuapi.walletcanvas.core.model.CardKind
+import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.model.SeenEntry
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
@@ -89,7 +97,7 @@ internal class CardsUi internal constructor(
     var tagDraft by mutableStateOf("")
     var rotateDraft by mutableStateOf(listOf<String>())
 
-    // Composition, PNG compression and `su` writes all run on the IO dispatcher.
+    // Composition, PNG compression and 'su' writes all run on the IO dispatcher.
     fun runAction(block: () -> ApplyResult) {
         if (busy) return
         busy = true
@@ -159,31 +167,93 @@ private fun filterCards(snap: CardsSnapshot, query: String, filter: String, sele
     }
 }
 
+private fun kindLabel(kind: CardKind): String = when (kind) {
+    CardKind.TRANSIT -> "公交卡"
+    CardKind.PASS -> "票券"
+    CardKind.PAYMENT -> "支付卡"
+    CardKind.UNKNOWN -> "未知类型"
+}
+
+private fun kindShort(kind: CardKind): String = when (kind) {
+    CardKind.TRANSIT -> "公交"
+    CardKind.PASS -> "票券"
+    CardKind.PAYMENT -> "支付"
+    CardKind.UNKNOWN -> "未知"
+}
+
+private fun kindIcon(kind: CardKind): Int = when (kind) {
+    CardKind.TRANSIT -> R.drawable.ic_ui_dashboard
+    CardKind.PASS -> R.drawable.ic_ui_bookmark
+    CardKind.PAYMENT -> R.drawable.ic_ui_card
+    CardKind.UNKNOWN -> R.drawable.ic_ui_level_unknown
+}
+
+private fun contextLabel(context: String): String = when (context) {
+    "list" -> "列表"
+    "tap" -> "刷卡"
+    "both" -> "列表+刷卡"
+    "observe" -> "观察"
+    "unknown", "" -> "未标注"
+    else -> context
+}
+
+/** Human-readable design name: the saved design's own name, falling back to the template label. */
+private fun designName(config: BridgeConfig, id: String?): String? {
+    if (id == null) return null
+    val saved = config.designs[id]?.name?.takeIf { it.isNotBlank() }
+    return saved ?: DesignCatalog.label(id.removePrefix("builtin_"))
+}
+
+private fun CardDesign?.activeList(): String? = this?.takeIf { it.enabled }?.listDesignId
+
+private fun CardDesign?.activeTap(): String? = this?.takeIf { it.enabled }?.tapDesignId
+
+private fun previewSpec(config: BridgeConfig, card: CardDesign?): DesignSpec? {
+    val list = card?.activeList()
+    val tap = card?.activeTap()
+    return (list ?: tap)?.let { config.designs[it] }
+}
+
 internal fun LazyListScope.CardsScreen(ui: CardsUi) {
     val snap = ui.snapshot
     val hasCards = snap != null && snap.seen.isNotEmpty()
     item(key = "cards-header") {
-        Spacer(Modifier.height(16.dp))
-        TopBarTitle("卡片", "从 Google Wallet 识别到 ${snap?.seen?.size ?: 0} 张卡面")
-        Spacer(Modifier.height(8.dp))
-        SettingsActionRow(
-            icon = R.drawable.ic_wc_refresh,
-            title = "重新扫描",
-            summary = "重新读取卡面 URL 与映射状态",
-            onClick = ui::refresh,
+        val seenCount = snap?.seen?.size ?: 0
+        val mappedCount = snap?.seen?.count { entry ->
+            val c = snap.config.cards[entry.sha256]
+            c?.enabled == true && (c.listDesignId != null || c.tapDesignId != null)
+        } ?: 0
+        WcPageTitle("卡片", "从 Google Wallet 识别到 $seenCount 张卡面")
+        Spacer(Modifier.height(12.dp))
+        WcHero(
+            eyebrow = if (snap?.config?.globalMode == "privacy") "隐私素卡模式开启" else "卡面库",
+            headline = if (seenCount == 0) "还没有识别到卡片" else "已换肤 $mappedCount / $seenCount 张",
+            message = if (seenCount == 0) {
+                "打开一次 Google Wallet 浏览卡片，或检查 Hook 状态与位点配置"
+            } else {
+                "其余 ${seenCount - mappedCount} 张保持原图；点开任意卡片可套用内置模板或自定义设计"
+            },
+            level = if (mappedCount > 0) StatusLevel.OK else StatusLevel.INFO,
+            modifier = Modifier.padding(horizontal = 16.dp),
         )
         Spacer(Modifier.height(12.dp))
-
         GroupCard {
             SettingsActionRow(
-                icon = R.drawable.ic_wc_cards,
+                icon = R.drawable.ic_ui_refresh,
+                title = "重新扫描",
+                summary = "重新读取卡面 URL 与映射状态",
+                onClick = ui::refresh,
+            )
+            RowDivider()
+            SettingsActionRow(
+                icon = R.drawable.ic_ui_palette,
                 title = "批量套用内置设计",
                 summary = "选择模板与槽位后应用到全部已识别卡片",
                 onClick = { ui.showBatch = true },
             )
             RowDivider()
             SettingsActionRow(
-                icon = R.drawable.ic_wc_lock,
+                icon = R.drawable.ic_ui_lock,
                 title = "一键隐私素卡",
                 summary = "全局切换无徽标、无卡名的统一素卡，再点恢复",
                 onClick = {
@@ -192,28 +262,14 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
                 },
             )
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(4.dp))
 
         SectionHeader("已识别卡片")
-        if (snap == null) {
-            GroupCard {
-                GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
-                    ApkUiKitText("正在读取卡面列表…", role = ApkUiTextRole.Note)
-                }
-            }
-        } else if (snap.seen.isEmpty()) {
-            GroupCard {
-                GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
-                    ApkUiKitText("还没有识别到卡片", role = ApkUiTextRole.ActionLabel)
-                    Spacer(Modifier.height(4.dp))
-                    ApkUiKitText("请先打开一次 Google Wallet 浏览卡片，或检查 Hook 状态与位点配置", role = ApkUiTextRole.Note)
-                }
-            }
-        } else {
+        if (snap != null && snap.seen.isNotEmpty()) {
             StyleSearchField(
                 query = ui.query,
                 onQueryChange = { ui.query = it.take(40) },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 placeholder = "搜索 URL / 摘要 / 上下文 / 标签",
             )
             Spacer(Modifier.height(8.dp))
@@ -231,6 +287,7 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
                         else -> "all"
                     }
                 },
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
             Spacer(Modifier.height(8.dp))
             val allTags = snap.seen
@@ -239,7 +296,7 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
             if (allTags.isNotEmpty()) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 ) {
                     (listOf<String?>(null) + allTags).forEach { tag ->
                         StyleChip(
@@ -252,9 +309,11 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
                 Spacer(Modifier.height(8.dp))
             }
             if (filterCards(snap, ui.query, ui.filter, ui.selectedTag).isEmpty()) {
-                GroupCard {
-                    GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
-                        ApkUiKitText("没有符合筛选条件的卡片", role = ApkUiTextRole.Note)
+                GroupCard(Modifier.padding(top = 4.dp)) {
+                    GroupBlockColumn(Modifier.fillMaxWidth().padding(18.dp)) {
+                        ApkUiKitText("没有符合筛选条件的卡片", role = ApkUiTextRole.ActionLabel)
+                        Spacer(Modifier.height(2.dp))
+                        ApkUiKitText("试试换个关键词，或清除标签 / 状态筛选", role = ApkUiTextRole.Note)
                     }
                 }
             }
@@ -264,55 +323,121 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
         val visible = filterCards(snap, ui.query, ui.filter, ui.selectedTag)
         // One lazy item per card: with many recognised URLs only on-screen rows are composed.
         items(visible, key = { it.sha256 }) { entry ->
-            Column {
+            Column(Modifier.padding(bottom = 10.dp)) {
                 CardEntry(ui = ui, config = snap.config, entry = entry)
-                Spacer(Modifier.height(10.dp))
+            }
+        }
+    } else if (snap != null) {
+        item(key = "cards-empty") {
+            GroupCard {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(18.dp)) {
+                    ApkUiKitText("还没有识别到卡片", role = ApkUiTextRole.ActionLabel)
+                    Spacer(Modifier.height(4.dp))
+                    ApkUiKitText("请先打开一次 Google Wallet 浏览卡片，或检查 Hook 状态与位点配置", role = ApkUiTextRole.Note)
+                }
+            }
+        }
+    } else {
+        item(key = "cards-loading") {
+            GroupCard {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(18.dp)) {
+                    ApkUiKitText("正在读取卡面列表…", role = ApkUiTextRole.Note)
+                }
             }
         }
     }
-    item(key = "cards-footer") { Spacer(Modifier.height(86.dp)) }
+    item(key = "cards-footer") { Spacer(Modifier.height(90.dp)) }
+}
+
+/** Small neutral capsule for card attributes (kind, tag, rotation, hash context). */
+@Composable
+private fun InfoPill(text: String, icon: Int? = null, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier.clip(RoundedCornerShape(50)).background(scheme.surfaceContainerHigh)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            StyleIcon(icon = icon, contentDescription = null, modifier = Modifier.size(12.dp), tint = scheme.onSurfaceVariant)
+            Spacer(Modifier.width(4.dp))
+        }
+        Text(text, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1)
+    }
 }
 
 @Composable
 private fun CardEntry(ui: CardsUi, config: BridgeConfig, entry: SeenEntry) {
     val card = config.cards[entry.sha256]
     val mapped = card?.enabled == true && (card.listDesignId != null || card.tapDesignId != null)
+    val kind = ArtworkKeys.kindOf(entry.url)
+    val previewSpec = previewSpec(config, card)
+    val listName = designName(config, card.activeList())
+    val tapName = designName(config, card.activeTap())
+
     GroupCard {
         GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                ApkUiKitText(
-                    entry.label,
-                    role = ApkUiTextRole.ActionLabel,
-                    modifier = Modifier.weight(1f),
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                WcCardArt(
+                    spec = previewSpec,
+                    cardKey = entry.sha256,
+                    modifier = Modifier.width(104.dp),
                 )
-                StatusTag(
-                    text = if (mapped) "已换肤" else "原图",
-                    level = if (mapped) StatusLevel.OK else StatusLevel.INFO,
-                )
-            }
-            Spacer(Modifier.height(2.dp))
-            val slots = buildString {
-                val kindLabel = when (ArtworkKeys.kindOf(entry.url)) {
-                    CardKind.TRANSIT -> "公交"
-                    CardKind.PASS -> "票券"
-                    CardKind.PAYMENT -> "支付"
-                    CardKind.UNKNOWN -> "未知"
+                Spacer(Modifier.width(12.dp))
+                FColumn(Modifier.weight(1f)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        ApkUiKitText(
+                            entry.label,
+                            role = ApkUiTextRole.ActionLabel,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        StatusTag(
+                            text = if (mapped) "已换肤" else "原图",
+                            level = if (mapped) StatusLevel.OK else StatusLevel.INFO,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        InfoPill(kindShort(kind), icon = kindIcon(kind))
+                        card?.tag?.takeIf { it.isNotBlank() }?.let { InfoPill("#$it") }
+                        if (card?.hidden == true) InfoPill("已隐藏", icon = R.drawable.ic_ui_lock)
+                        if (!card?.rotateDesignIds.isNullOrEmpty()) InfoPill("轮换×${card.rotateDesignIds.size}")
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    ApkUiKitText(
+                        "${entry.sha256.take(8)}… · ${contextLabel(entry.context)}",
+                        role = ApkUiTextRole.Note,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                append("[$kindLabel] ")
-                if (!card?.tag.isNullOrBlank()) append("#${card?.tag}  ")
-                if (card?.hidden == true) append("已隐藏  ")
-                if (!card?.rotateDesignIds.isNullOrEmpty()) append("轮换×${card?.rotateDesignIds?.size}  ")
-                card?.listDesignId?.let { append("列表 ").append(it.removePrefix("builtin_")).append("  ") }
-                card?.tapDesignId?.let { append("刷卡 ").append(it.removePrefix("builtin_")).append("  ") }
-            }.trim()
-            ApkUiKitText(
-                "${entry.sha256.take(12)}… · ${entry.context}" + if (slots.isNotBlank()) " · $slots" else "",
-                role = ApkUiTextRole.Note,
-            )
+            }
+            if (listName != null || tapName != null) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    if (listName != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StyleIcon(R.drawable.ic_ui_palette, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(5.dp))
+                            ApkUiKitText("列表 · $listName", role = ApkUiTextRole.Note, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (tapName != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StyleIcon(R.drawable.ic_ui_card, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(5.dp))
+                            ApkUiKitText("刷卡 · $tapName", role = ApkUiTextRole.Note, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
         }
         RowDivider()
         GroupBlock(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -320,19 +445,22 @@ private fun CardEntry(ui: CardsUi, config: BridgeConfig, entry: SeenEntry) {
                 StyleButton(
                     text = "选择卡面",
                     onClick = { ui.selectCard(entry) },
+                    primary = true,
                     modifier = Modifier.weight(1f),
                 )
                 if (!card?.history.isNullOrEmpty()) {
-                    OutlinedButton(
+                    StyleButton(
+                        text = "回退",
                         onClick = { ui.runAction { ui.coordinator.rollback(entry.sha256) } },
                         modifier = Modifier.weight(1f),
-                    ) { Text("回退") }
+                    )
                 }
                 if (card?.enabled == true) {
-                    OutlinedButton(
+                    StyleButton(
+                        text = "还原",
                         onClick = { ui.runAction { ui.coordinator.restore(entry.sha256) } },
                         modifier = Modifier.weight(1f),
-                    ) { Text("还原") }
+                    )
                 }
             }
         }
@@ -347,180 +475,197 @@ private fun CardEntry(ui: CardsUi, config: BridgeConfig, entry: SeenEntry) {
 internal fun CardsOverlays(ui: CardsUi) {
     val snapshot = ui.snapshot
     ui.selectedCard?.let { card ->
-        StyleBottomSheet(title = "为 ${card.label} 选择卡面", onDismissRequest = { ui.selectedCard = null }) {
-            ApkUiKitText("应用到哪个槽位", role = ApkUiTextRole.Note)
-            Spacer(Modifier.height(6.dp))
-            SegmentedTabs(
-                options = listOf("列表", "刷卡", "两者"),
-                selectedIndex = when (ui.slot) {
-                    "tap" -> 1
-                    "both" -> 2
-                    else -> 0
-                },
-                onSelect = { idx -> ui.slot = listOf("list", "tap", "both")[idx] },
-            )
-            Spacer(Modifier.height(10.dp))
-            val kind = ArtworkKeys.kindOf(card.url)
-            val recommended = when (kind) {
-                CardKind.TRANSIT -> "mesh"
-                CardKind.PASS -> "prism"
-                else -> "gradient"
-            }
-            val kindText = when (kind) {
-                CardKind.TRANSIT -> "公交卡"
-                CardKind.PASS -> "票券"
-                CardKind.PAYMENT -> "支付卡"
-                CardKind.UNKNOWN -> "未知类型"
-            }
-            OutlinedButton(
-                onClick = {
-                    val slot = ui.slot
-                    ui.selectedCard = null
-                    ui.runAction {
-                        val designId = ui.coordinator.ensureBuiltinTemplate(recommended)
-                        ui.coordinator.apply(card.sha256, designId, slot = slot)
+        val config = snapshot?.config
+        val currentCard = config?.cards?.get(card.sha256)
+        val kind = ArtworkKeys.kindOf(card.url)
+        val recommended = when (kind) {
+            CardKind.TRANSIT -> "mesh"
+            CardKind.PASS -> "prism"
+            else -> "gradient"
+        }
+        StyleBottomSheet(
+            title = "为 ${card.label.let { if (it.length > 14) it.take(12) + "…" else it }} 选择卡面",
+            onDismissRequest = { ui.selectedCard = null },
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WcCardArt(
+                        spec = config?.let { previewSpec(it, currentCard) },
+                        cardKey = card.sha256,
+                        modifier = Modifier.width(128.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        ApkUiKitText("当前卡面预览", role = ApkUiTextRole.ActionLabel)
+                        Spacer(Modifier.height(2.dp))
+                        ApkUiKitText(
+                            if (currentCard?.hidden == true) "这张卡当前显示隐私素卡" else "未套用时显示 Wallet 原图；选择下方设计后立即重新生成",
+                            role = ApkUiTextRole.Note,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        InfoPill(kindLabel(kind), icon = kindIcon(kind))
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("推荐模板：${DesignCatalog.label(recommended)}（$kindText）") }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    ApkUiKitText("单卡隐藏", role = ApkUiTextRole.ActionLabel)
-                    ApkUiKitText("仅这张卡显示隐私素卡，其他卡不受影响", role = ApkUiTextRole.Note)
                 }
-                Switch(
-                    checked = snapshot?.config?.cards?.get(card.sha256)?.hidden == true,
-                    onCheckedChange = { hidden ->
-                        ui.runAction { ui.coordinator.setCardHidden(card.sha256, hidden) }
+                Spacer(Modifier.height(14.dp))
+
+                ApkUiKitText("应用到哪个槽位", role = ApkUiTextRole.Note)
+                Spacer(Modifier.height(6.dp))
+                SegmentedTabs(
+                    options = listOf("列表", "刷卡", "两者"),
+                    selectedIndex = when (ui.slot) {
+                        "tap" -> 1
+                        "both" -> 2
+                        else -> 0
+                    },
+                    onSelect = { idx -> ui.slot = listOf("list", "tap", "both")[idx] },
+                )
+                Spacer(Modifier.height(10.dp))
+                StyleButton(
+                    text = "推荐模板：${DesignCatalog.label(recommended)}（${kindLabel(kind)}）",
+                    icon = R.drawable.ic_ui_play,
+                    primary = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val slot = ui.slot
+                        ui.selectedCard = null
+                        ui.runAction {
+                            val designId = ui.coordinator.ensureBuiltinTemplate(recommended)
+                            ui.coordinator.apply(card.sha256, designId, slot = slot)
+                        }
                     },
                 )
-            }
-            Spacer(Modifier.height(8.dp))
-            ApkUiKitText("内置设计", role = ApkUiTextRole.Note)
-            Spacer(Modifier.height(8.dp))
-            DesignCatalog.ids.chunked(3).forEach { rowIds ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    rowIds.forEach { templateId ->
-                        OutlinedButton(
-                            onClick = {
-                                val slot = ui.slot
-                                ui.selectedCard = null
-                                ui.runAction {
-                                    val designId = ui.coordinator.ensureBuiltinTemplate(templateId)
-                                    ui.coordinator.apply(card.sha256, designId, slot = slot)
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) { Text(DesignCatalog.label(templateId), maxLines = 1) }
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        ApkUiKitText("单卡隐藏", role = ApkUiTextRole.ActionLabel)
+                        ApkUiKitText("仅这张卡显示隐私素卡，其他卡不受影响", role = ApkUiTextRole.Note)
                     }
-                    repeat(3 - rowIds.size) { Spacer(Modifier.weight(1f)) }
+                    Spacer(Modifier.width(8.dp))
+                    StyleSwitch(
+                        checked = currentCard?.hidden == true,
+                        onCheckedChange = { hidden ->
+                            ui.runAction { ui.coordinator.setCardHidden(card.sha256, hidden) }
+                        },
+                    )
                 }
-                Spacer(Modifier.height(6.dp))
-            }
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(
-                onClick = {
-                    ui.selectedCard = null
-                    ui.editorPhoto = null
-                    ui.editorCard = card
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("自定义设计（照片 / 参数 / 图层 / 打码）") }
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(
-                onClick = {
-                    ui.selectedCard = null
-                    ui.libraryCard = card
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("从素材库选图（Cardentify / CardArt）") }
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = ui.tagDraft,
-                onValueChange = { ui.tagDraft = it.take(16) },
-                label = { Text("卡片标签（如 主力 / 公交，用于搜索）") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(
-                onClick = { ui.runAction { ui.coordinator.setCardTag(card.sha256, ui.tagDraft) } },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("保存标签") }
-            Spacer(Modifier.height(10.dp))
-            ApkUiKitText("多设计轮换（每日按日期切换，已选 ${ui.rotateDraft.size}）", role = ApkUiTextRole.Note)
-            Spacer(Modifier.height(6.dp))
-            DesignCatalog.ids.chunked(3).forEach { rowIds ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    rowIds.forEach { templateId ->
-                        val chosen = templateId in ui.rotateDraft
-                        if (chosen) {
-                            Button(
-                                onClick = { ui.rotateDraft = ui.rotateDraft - templateId },
-                                modifier = Modifier.weight(1f),
-                            ) { Text(DesignCatalog.label(templateId), maxLines = 1) }
-                        } else {
-                            OutlinedButton(
-                                onClick = { ui.rotateDraft = ui.rotateDraft + templateId },
-                                modifier = Modifier.weight(1f),
-                            ) { Text(DesignCatalog.label(templateId), maxLines = 1) }
+                Spacer(Modifier.height(14.dp))
+
+                ApkUiKitText("内置设计", role = ApkUiTextRole.Note)
+                Spacer(Modifier.height(8.dp))
+                WcTemplateGrid(
+                    templateIds = DesignCatalog.ids,
+                    onPick = { templateId ->
+                        val slot = ui.slot
+                        ui.selectedCard = null
+                        ui.runAction {
+                            val designId = ui.coordinator.ensureBuiltinTemplate(templateId)
+                            ui.coordinator.apply(card.sha256, designId, slot = slot)
                         }
-                    }
-                    repeat(3 - rowIds.size) { Spacer(Modifier.weight(1f)) }
-                }
-                Spacer(Modifier.height(6.dp))
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
+                StyleButton(
+                    text = "自定义设计",
+                    icon = R.drawable.ic_ui_edit,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        ui.selectedCard = null
+                        ui.editorPhoto = null
+                        ui.editorCard = card
+                    },
+                )
+                Spacer(Modifier.height(8.dp))
+                StyleButton(
+                    text = "从素材库选图",
+                    icon = R.drawable.ic_ui_download,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        ui.selectedCard = null
+                        ui.libraryCard = card
+                    },
+                )
+                Spacer(Modifier.height(14.dp))
+
+                StyleTextField(
+                    value = ui.tagDraft,
+                    onValueChange = { ui.tagDraft = it.take(16) },
+                    label = "卡片标签（如 主力 / 公交，用于搜索）",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                StyleButton(
+                    text = "保存标签",
+                    icon = R.drawable.ic_ui_bookmark,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { ui.runAction { ui.coordinator.setCardTag(card.sha256, ui.tagDraft) } },
+                )
+                Spacer(Modifier.height(16.dp))
+
+                ApkUiKitText("多设计轮换（每日按日期切换，已选 ${ui.rotateDraft.size}）", role = ApkUiTextRole.Note)
+                Spacer(Modifier.height(8.dp))
+                WcTemplateGrid(
+                    templateIds = DesignCatalog.ids,
+                    selected = { it in ui.rotateDraft },
+                    badgeOf = { if (it in ui.rotateDraft) "已选" else null },
+                    onPick = { templateId ->
+                        ui.rotateDraft = if (templateId in ui.rotateDraft) ui.rotateDraft - templateId else ui.rotateDraft + templateId
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
+                StyleButton(
+                    text = if (ui.rotateDraft.isEmpty()) "关闭轮换" else "保存轮换（${ui.rotateDraft.size} 个设计）",
+                    icon = R.drawable.ic_ui_refresh,
+                    primary = ui.rotateDraft.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { ui.runAction { ui.coordinator.setCardRotation(card.sha256, ui.rotateDraft) } },
+                )
+                Spacer(Modifier.height(16.dp))
             }
-            OutlinedButton(
-                onClick = { ui.runAction { ui.coordinator.setCardRotation(card.sha256, ui.rotateDraft) } },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (ui.rotateDraft.isEmpty()) "关闭轮换" else "保存轮换（${ui.rotateDraft.size} 个设计）") }
-            Spacer(Modifier.height(12.dp))
         }
     }
 
     if (ui.showBatch) {
         val snap = ui.snapshot
         StyleBottomSheet(title = "批量套用内置设计", onDismissRequest = { ui.showBatch = false }) {
-            ApkUiKitText("应用到哪个槽位", role = ApkUiTextRole.Note)
-            Spacer(Modifier.height(6.dp))
-            SegmentedTabs(
-                options = listOf("列表", "刷卡", "两者"),
-                selectedIndex = when (ui.batchSlot) {
-                    "tap" -> 1
-                    "both" -> 2
-                    else -> 0
-                },
-                onSelect = { idx -> ui.batchSlot = listOf("list", "tap", "both")[idx] },
-            )
-            Spacer(Modifier.height(10.dp))
-            ApkUiKitText("选择模板（将应用到 ${snap?.seen?.size ?: 0} 张卡片）", role = ApkUiTextRole.Note)
-            Spacer(Modifier.height(8.dp))
-            DesignCatalog.ids.chunked(3).forEach { rowIds ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    rowIds.forEach { templateId ->
-                        OutlinedButton(
-                            onClick = {
-                                val entries = snap?.seen.orEmpty()
-                                val chosenSlot = ui.batchSlot
-                                ui.showBatch = false
-                                ui.runAction {
-                                    val designId = ui.coordinator.ensureBuiltinTemplate(templateId)
-                                    var ok = 0
-                                    entries.forEach { entry ->
-                                        if (ui.coordinator.apply(entry.sha256, designId, slot = chosenSlot).ok) ok++
-                                    }
-                                    ApplyResult(ok > 0, if (ok > 0) "已批量套用 ${DesignCatalog.label(templateId)} · $ok 张" else "没有可套用的卡片")
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) { Text(DesignCatalog.label(templateId), maxLines = 1) }
-                    }
-                    repeat(3 - rowIds.size) { Spacer(Modifier.weight(1f)) }
-                }
+            Column(Modifier.fillMaxWidth()) {
+                ApkUiKitText("应用到哪个槽位", role = ApkUiTextRole.Note)
                 Spacer(Modifier.height(6.dp))
+                SegmentedTabs(
+                    options = listOf("列表", "刷卡", "两者"),
+                    selectedIndex = when (ui.batchSlot) {
+                        "tap" -> 1
+                        "both" -> 2
+                        else -> 0
+                    },
+                    onSelect = { idx -> ui.batchSlot = listOf("list", "tap", "both")[idx] },
+                )
+                Spacer(Modifier.height(12.dp))
+                ApkUiKitText("选择模板（将应用到 ${snap?.seen?.size ?: 0} 张卡片）", role = ApkUiTextRole.Note)
+                Spacer(Modifier.height(8.dp))
+                WcTemplateGrid(
+                    templateIds = DesignCatalog.ids,
+                    onPick = { templateId ->
+                        val entries = snap?.seen.orEmpty()
+                        val chosenSlot = ui.batchSlot
+                        ui.showBatch = false
+                        ui.runAction {
+                            val designId = ui.coordinator.ensureBuiltinTemplate(templateId)
+                            var ok = 0
+                            entries.forEach { entry ->
+                                if (ui.coordinator.apply(entry.sha256, designId, slot = chosenSlot).ok) ok++
+                            }
+                            ApplyResult(ok > 0, if (ok > 0) "已批量套用 ${DesignCatalog.label(templateId)} · $ok 张" else "没有可套用的卡片")
+                        }
+                    },
+                )
+                Spacer(Modifier.height(16.dp))
             }
-            Spacer(Modifier.height(12.dp))
         }
     }
 

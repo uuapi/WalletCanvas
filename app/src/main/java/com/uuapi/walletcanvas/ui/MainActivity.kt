@@ -2,7 +2,10 @@ package com.uuapi.walletcanvas.ui
 
 import com.uuapi.walletcanvas.R
 
+import android.app.Activity
 import android.app.KeyguardManager
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
@@ -25,11 +28,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,10 +41,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
-import com.uuapi.apkuikit.ApkUiKitText
-import com.uuapi.apkuikit.ApkUiTextRole
+import com.uuapi.apkuikit.ConfirmDialog
 import com.uuapi.apkuikit.FloatingCapsuleBar
 import com.uuapi.apkuikit.FloatingNavItem
 import com.uuapi.apkuikit.PageColumn
@@ -261,6 +265,7 @@ private fun WalletCanvasRoot(
     )
 
     ApkUiKitTheme(appearance = appearance) {
+        WcSystemBars()
         Box(
             Modifier
                 .fillMaxSize()
@@ -294,10 +299,10 @@ private fun WalletCanvasRoot(
                 Box(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
                     FloatingCapsuleBar(
                         items = listOf(
-                            FloatingNavItem(R.drawable.ic_wc_info, "状态"),
-                            FloatingNavItem(R.drawable.ic_wc_cards, "卡片"),
-                            FloatingNavItem(R.drawable.ic_wc_time, "时间线"),
-                            FloatingNavItem(R.drawable.ic_wc_tune, "设置"),
+                            FloatingNavItem(R.drawable.ic_ui_nav_status, "状态"),
+                            FloatingNavItem(R.drawable.ic_ui_card, "卡片"),
+                            FloatingNavItem(R.drawable.ic_ui_nav_timeline, "时间线"),
+                            FloatingNavItem(R.drawable.ic_ui_settings, "设置"),
                         ),
                         selectedIndex = tab,
                         onSelect = { tab = it },
@@ -331,54 +336,90 @@ private fun WalletCanvasRoot(
                 },
             ) {
                 Column(Modifier.fillMaxWidth()) {
-                    ApkUiKitText("三步完成第一张卡面替换：", role = ApkUiTextRole.ActionLabel)
-                    Spacer(Modifier.height(8.dp))
-                    ApkUiKitText("1. 在 LSPosed 中启用模块，作用域勾选 Google Wallet，并重启 Wallet。", role = ApkUiTextRole.Note)
-                    Spacer(Modifier.height(6.dp))
-                    ApkUiKitText("2. 进入「状态 → 配置 Hook 位点」，填写当前 Wallet 版本的卡面 URL 入口；或在「设置 → Hook 位点」开启自动探测图片加载入口（实验）。", role = ApkUiTextRole.Note)
-                    Spacer(Modifier.height(6.dp))
-                    ApkUiKitText("3. 打开一次 Google Wallet 浏览卡片，回到「卡片」页选择设计套用。", role = ApkUiTextRole.Note)
+                    WcHero(
+                        eyebrow = "三步上手",
+                        headline = "三步完成第一张卡面替换",
+                        message = "准备好 Hook 位点并识别到卡片后，就能在「卡片」页套用内置模板或自定义设计。",
+                    )
                     Spacer(Modifier.height(14.dp))
+                    WcGuideStep(
+                        index = 1,
+                        title = "启用模块并重启 Wallet",
+                        body = "在 LSPosed 中启用模块，作用域勾选 Google Wallet，并重启 Wallet。",
+                    )
+                    WcGuideStep(
+                        index = 2,
+                        title = "配置 Hook 位点",
+                        body = "进入「状态 → 配置 Hook 位点」，填写当前 Wallet 版本的卡面 URL 入口；或在「设置 → Hook 位点」开启自动探测图片加载入口（实验）。",
+                    )
+                    WcGuideStep(
+                        index = 3,
+                        title = "打开 Wallet 后套用设计",
+                        body = "打开一次 Google Wallet 浏览卡片，回到「卡片」页选择设计套用。",
+                    )
+                    Spacer(Modifier.height(16.dp))
                     StyleButton(
                         text = "开始使用",
+                        primary = true,
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
                             stateStore.onboardingDone = true
                             showGuide = false
                         },
                     )
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(12.dp))
                 }
             }
         }
         pendingRecipe?.let { recipe ->
-            AlertDialog(
-                onDismissRequest = { pendingRecipe = null },
-                title = { Text("导入分享的配方？") },
-                text = {
-                    Text("来自外部链接的「${recipe.name}」将作为新设计保存到设计库，不会自动套用到任何卡片。请仅在确认来源可信时导入。")
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        pendingRecipe = null
-                        val now = System.currentTimeMillis()
-                        scope.launch {
-                            val saved = withContext(Dispatchers.IO) {
-                                runCatching { coordinator.saveDesign(recipe.copy(id = "imported_$now", updatedAt = now)) }.getOrNull()
-                            }
-                            if (saved?.ok == true) {
-                                toast.success("已导入配方，可在卡片页选择")
-                                tab = 1
-                            } else {
-                                toast.error(saved?.message ?: "导入配方失败")
-                            }
+            ConfirmDialog(
+                visible = true,
+                title = "导入分享的配方？",
+                message = "来自外部链接的「${recipe.name}」将作为新设计保存到设计库，不会自动套用到任何卡片。请仅在确认来源可信时导入。",
+                confirmLabel = "导入",
+                dismissLabel = "取消",
+                onConfirm = {
+                    pendingRecipe = null
+                    val now = System.currentTimeMillis()
+                    scope.launch {
+                        val saved = withContext(Dispatchers.IO) {
+                            runCatching { coordinator.saveDesign(recipe.copy(id = "imported_$now", updatedAt = now)) }.getOrNull()
                         }
-                    }) { Text("导入") }
+                        if (saved?.ok == true) {
+                            toast.success("已导入配方，可在卡片页选择")
+                            tab = 1
+                        } else {
+                            toast.error(saved?.message ?: "导入配方失败")
+                        }
+                    }
                 },
-                dismissButton = {
-                    TextButton(onClick = { pendingRecipe = null }) { Text("取消") }
-                },
+                onDismiss = { pendingRecipe = null },
             )
+        }
+    }
+}
+
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
+ * Keeps the status-bar and navigation-bar icons legible: dark icons on light themes, light icons
+ * on dark themes. Re-evaluated whenever the active ApkUiKit skin / colour mode changes.
+ */
+@Composable
+private fun WcSystemBars() {
+    val view = LocalView.current
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !dark
+            controller.isAppearanceLightNavigationBars = !dark
         }
     }
 }
