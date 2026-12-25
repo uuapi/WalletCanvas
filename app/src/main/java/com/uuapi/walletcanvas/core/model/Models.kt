@@ -140,7 +140,7 @@ data class HookSignatureSpec(
     val methodName: String,
     val parameterTypes: List<String> = emptyList(),
     val urlArgIndex: Int = 0,
-    val replaceMode: String = "arg", // arg | result
+    val replaceMode: String = "arg", // arg | result | observe (passive, records URLs in seen.json)
     val enabled: Boolean = true,
     /** Optional context override ("list" / "tap" / "auto"); blank lets the hook infer it. */
     val context: String = "",

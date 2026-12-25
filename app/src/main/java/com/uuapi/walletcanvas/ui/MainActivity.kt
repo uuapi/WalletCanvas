@@ -61,6 +61,7 @@ import kotlinx.coroutines.withContext
 private const val ACTION_TOGGLE_PRIVACY = "com.uuapi.walletcanvas.ACTION_TOGGLE_PRIVACY"
 private const val ACTION_OPEN_CARDS = "com.uuapi.walletcanvas.ACTION_OPEN_CARDS"
 private const val ACTION_OPEN_HOOK = "com.uuapi.walletcanvas.ACTION_OPEN_HOOK"
+private const val KEY_UNLOCKED = "unlocked"
 
 private data class StartAction(
     val tab: Int = 0,
@@ -101,10 +102,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep the unlock across configuration changes and shortcut-triggered recreate(), so the
+        // device credential is not requested again right after the user has verified it.
+        unlocked = savedInstanceState?.getBoolean(KEY_UNLOCKED) ?: false
         val stateStore = StateStore(this)
         applySecureFlag(stateStore)
         if (stateStore.appLockEnabled && !unlocked && launchDeviceCredential()) return
         startApp()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_UNLOCKED, unlocked)
     }
 
     override fun onNewIntent(intent: Intent) {

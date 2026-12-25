@@ -20,14 +20,31 @@ class ArtworkCoordinator(
     private val bridge: BridgeStore,
     private val state: StateStore,
 ) {
-    private val lock = Any()
-
     fun saveDesign(spec: DesignSpec): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
         val next = config.copy(designs = config.designs + (spec.id to spec))
         val ok = bridge.writeConfig(next)
         if (ok) state.addEvent(TimelineKind.STATUS, "已保存设计「${spec.name}」")
         ApplyResult(ok, if (ok) "设计已保存" else "写入共享配置失败，请检查 root 权限")
+    }
+
+    /**
+     * Returns the design id for the built-in [templateId] (`builtin_<templateId>`), creating the
+     * design in the shared config when it does not exist yet. Runs under the shared write lock so
+     * it cannot overwrite a concurrent config update.
+     */
+    fun ensureBuiltinTemplate(templateId: String): String = synchronized(lock) {
+        val id = "builtin_$templateId"
+        val config = bridge.readConfig()
+        if (config.designs.containsKey(id)) return id
+        val spec = DesignSpec(
+            id = id,
+            name = templateId.replaceFirstChar { it.uppercase() },
+            templateId = templateId,
+            sourcePath = null,
+        )
+        bridge.writeConfig(config.copy(designs = config.designs + (id to spec)))
+        id
     }
 
     /** Saves [spec] and applies it to [cardKey] in one step (used by the design editor). */
@@ -266,6 +283,27 @@ class ArtworkCoordinator(
         ApplyResult(true, "已还原原图")
     }
 
+    /**
+     * Restores every card to Google Wallet's original art: clears all card mappings, schedule /
+     * condition rules and the global mode, turns off auto-skinning new cards, and restarts Wallet.
+     * Saved designs are kept so they can be re-applied later.
+     */
+    fun restoreAll(): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfig()
+        val next = config.copy(
+            cards = emptyMap(),
+            rules = emptyList(),
+            globalMode = "normal",
+            autoSkinNewCards = false,
+        )
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        state.privacyMode = false
+        state.autoSkinNewCards = false
+        RootShell.forceStopWallet()
+        state.addEvent(TimelineKind.RESTORE, "已还原全部原图")
+        ApplyResult(true, "已还原全部原图")
+    }
+
     fun setGlobalMode(mode: String): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
         if (mode == "privacy" || mode == "demo") writeSpecialArtwork(mode, config.privacyColor)
@@ -306,27 +344,14 @@ class ArtworkCoordinator(
      */
     fun setAutoSkinNewCards(enabled: Boolean): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
-        var next = config.copy(autoSkinNewCards = enabled)
-        if (enabled && next.designs.keys.none { it.startsWith("builtin_") }) {
-            val fallback = DesignSpec(
-                id = BUILTIN_FALLBACK_ID,
-                name = "Violet",
-                templateId = "gradient",
-                sourcePath = null,
-            )
-            next = next.copy(designs = next.designs + (fallback.id to fallback))
-        }
+        // The hook's fallback resolves exactly BUILTIN_FALLBACK_ID, so make sure that design (not
+        // just any `builtin_*` design) exists before enabling.
+        val ensured = ensureBuiltinDesign(config, BUILTIN_FALLBACK_ID, "Violet", "gradient")
+        val next = ensured.second.copy(autoSkinNewCards = enabled)
         if (!bridge.writeConfig(next)) {
             return ApplyResult(false, "写入配置失败，请检查 root 权限")
         }
-        if (enabled) {
-            next.designs[BUILTIN_FALLBACK_ID]?.let { fallback ->
-                val hash = ArtworkKeys.artworkHash(fallback.id, fallback.updatedAt, null, fallback.accentFromCard)
-                if (!bridge.existsAbsolute("${RootShell.BRIDGE_DIR}/artworks/$hash.png")) {
-                    publishArtwork(fallback, null)
-                }
-            }
-        }
+        if (enabled) publishIfMissing(ensured.first)
         state.autoSkinNewCards = enabled
         RootShell.forceStopWallet()
         state.addEvent(
@@ -379,6 +404,18 @@ class ArtworkCoordinator(
      */
     fun selfHeal(): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
+        val (checked, fixed) = healLocked(config)
+        state.addEvent(TimelineKind.STATUS, "自愈巡检", "检查 $checked 项，修复 $fixed 项")
+        ApplyResult(true, "巡检完成：检查 $checked 项，修复 $fixed 项")
+    }
+
+    /**
+     * Makes sure every artwork [config] references exists on disk, republishing missing ones from
+     * their DesignSpec: card mappings (hashed with the card key), rule themes (hashed like built-in
+     * designs, i.e. without a card key), built-in designs, and the privacy/demo special artwork.
+     * Caller must hold [lock]. Returns how many artworks were checked and how many were rewritten.
+     */
+    private fun healLocked(config: BridgeConfig): Pair<Int, Int> {
         val needed = linkedMapOf<String, Pair<DesignSpec, String?>>()
         config.cards.forEach { (cardKey, card) ->
             val referenced = listOfNotNull(card.listDesignId, card.tapDesignId) + card.rotateDesignIds
@@ -386,6 +423,14 @@ class ArtworkCoordinator(
                 config.designs[id]?.let { spec ->
                     val hash = ArtworkKeys.artworkHash(id, spec.updatedAt, cardKey, spec.accentFromCard)
                     needed[hash] = spec to cardKey
+                }
+            }
+        }
+        config.rules.forEach { rule ->
+            (listOf(rule.theme) + rule.themes).filter { it.isNotBlank() }.forEach { id ->
+                config.designs[id]?.let { spec ->
+                    val hash = ArtworkKeys.artworkHash(spec.id, spec.updatedAt, null, spec.accentFromCard)
+                    if (!needed.containsKey(hash)) needed[hash] = spec to null
                 }
             }
         }
@@ -409,8 +454,7 @@ class ArtworkCoordinator(
                 fixed++
             }
         }
-        state.addEvent(TimelineKind.STATUS, "自愈巡检", "检查 $checked 项，修复 $fixed 项")
-        ApplyResult(true, "巡检完成：检查 $checked 项，修复 $fixed 项")
+        return checked to fixed
     }
 
     /** Appends suggested sites (from the auto-hook call stack) to hookSignatures and restarts Wallet. */
@@ -434,16 +478,20 @@ class ArtworkCoordinator(
         val current = bridge.readConfig()
         val next = imported.copy(version = current.version)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        // Artwork files are not part of the backup: republish whatever the imported config needs,
+        // otherwise mappings/rules silently fall back to the original card art.
+        val (_, repaired) = healLocked(next)
         autoBackup(next)
         state.autoSkinNewCards = next.autoSkinNewCards
         state.privacyMode = next.globalMode == "privacy"
         RootShell.forceStopWallet()
+        val repairedText = if (repaired > 0) "，已补全 $repaired 张卡面图" else ""
         state.addEvent(
             TimelineKind.BACKUP,
             "已导入配置备份",
-            "卡片 ${next.cards.size} · 设计 ${next.designs.size} · 位点 ${next.hookSignatures.size}",
+            "卡片 ${next.cards.size} · 设计 ${next.designs.size} · 位点 ${next.hookSignatures.size}$repairedText",
         )
-        ApplyResult(true, "已导入：卡片 ${next.cards.size} · 设计 ${next.designs.size} · 位点 ${next.hookSignatures.size}")
+        ApplyResult(true, "已导入：卡片 ${next.cards.size} · 设计 ${next.designs.size} · 位点 ${next.hookSignatures.size}$repairedText")
     }
 
     /**
@@ -570,6 +618,8 @@ class ArtworkCoordinator(
     }
 
     companion object {
+        /** Process-wide write lock: every coordinator instance edits the same shared config.json. */
+        private val lock = Any()
         const val BUILTIN_FALLBACK_ID = "builtin_gradient"
         const val DARK_THEME_ID = "builtin_carbon"
         const val CHARGING_THEME_ID = "builtin_prism"

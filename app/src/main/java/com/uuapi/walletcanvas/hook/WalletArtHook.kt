@@ -70,19 +70,26 @@ object WalletArtHook {
                     else ->
                         "未找到可用卡面入口，请在 M0 探针中填写 hookSignatures"
                 }
-                bridge.writeStatus(StatusInfo(
-                    state = if (total > 0) "active" else "failed",
-                    walletVersion = walletVersion,
-                    hookSites = total,
-                    lastUpdate = System.currentTimeMillis(),
-                    message = message,
-                ))
+                // Merge into the existing status so counters/suggestions written while hooks were
+                // being installed (or by a previous process still flushing) are not clobbered.
+                bridge.updateStatus {
+                    it.copy(
+                        state = if (total > 0) "active" else "failed",
+                        walletVersion = walletVersion,
+                        hookSites = total,
+                        lastUpdate = System.currentTimeMillis(),
+                        message = message,
+                    )
+                }
             }.onFailure { t ->
-                bridge.writeStatus(StatusInfo(
-                    state = "failed", walletVersion = walletVersion,
-                    lastUpdate = System.currentTimeMillis(),
-                    message = t.message ?: t.toString(),
-                ))
+                bridge.updateStatus {
+                    it.copy(
+                        state = "failed",
+                        walletVersion = walletVersion,
+                        lastUpdate = System.currentTimeMillis(),
+                        message = t.message ?: t.toString(),
+                    )
+                }
             }
         }
     }
@@ -116,6 +123,13 @@ object WalletArtHook {
     ): Any? {
         val args = chain.args.toTypedArray()
         val context = contextOf(chain, spec)
+        if (spec.replaceMode == "observe") {
+            // Passive diagnostics: record http(s) arguments in seen.json and always pass through.
+            val indexed = args.getOrNull(spec.urlArgIndex)
+            val url = asHttpUrl(indexed) ?: args.firstNotNullOfOrNull { asHttpUrl(it) }
+            if (url != null) responder.observe(url, context)
+            return chain.proceed()
+        }
         if (spec.replaceMode == "result") {
             val original = runCatching { chain.proceed() }.getOrNull()
             val url = original as? String ?: return original

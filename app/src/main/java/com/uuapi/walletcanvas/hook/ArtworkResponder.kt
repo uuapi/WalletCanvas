@@ -32,6 +32,15 @@ class ArtworkResponder(private val bridge: BridgeStore) {
     private var lastResolve = ""
     private var lastFlushAt = 0L
 
+    /**
+     * Passive observation for diagnostic hook sites (e.g. Uri.parse): records the URL in seen.json
+     * without deciding on or returning any replacement.
+     */
+    fun observe(artUrl: String, context: String = "unknown") {
+        if (artUrl.isBlank() || !artUrl.startsWith("http")) return
+        recordSeen(artUrl, ArtworkKeys.sha256(ArtworkKeys.canonicalize(artUrl)), context)
+    }
+
     fun resolve(artUrl: String, context: String = "unknown"): String? {
         if (artUrl.isBlank() || !artUrl.startsWith("http")) return null
 
@@ -65,8 +74,7 @@ class ArtworkResponder(private val bridge: BridgeStore) {
             }
             // Auto-skin fallback applies only to user-configured hook sites: the experimental
             // Glide/Coil auto hook sees every image in Wallet, not just card art.
-            config.autoSkinNewCards && context != "auto" ->
-                config.designs.keys.firstOrNull { it.startsWith("builtin_") }
+            config.autoSkinNewCards && context != "auto" -> config.designs[FALLBACK_DESIGN_ID]?.id
             else -> null
         }
         if (designId == null) return counted(null, artUrl)
@@ -221,6 +229,8 @@ class ArtworkResponder(private val bridge: BridgeStore) {
     }
 
     private companion object {
+        /** Built-in design used by "auto-skin new cards"; ArtworkCoordinator publishes this id. */
+        const val FALLBACK_DESIGN_ID = "builtin_gradient"
         const val SEEN_COOLDOWN_MS = 10 * 60 * 1000L
         const val SEEN_COMPACT_INTERVAL = 64
         const val STATUS_FLUSH_INTERVAL = 16

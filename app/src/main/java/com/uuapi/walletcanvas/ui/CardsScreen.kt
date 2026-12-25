@@ -46,7 +46,6 @@ import com.uuapi.walletcanvas.core.discovery.ArtworkKeys
 import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.CardKind
-import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.model.SeenEntry
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
@@ -320,7 +319,7 @@ fun LazyListScope.CardsScreen(
                     onClick = {
                         selectedCard = null
                         runAction {
-                            val designId = ensureTemplateDesign(bridge, recommended)
+                            val designId = coordinator.ensureBuiltinTemplate(recommended)
                             coordinator.apply(card.sha256, designId, slot = slot)
                         }
                     },
@@ -349,7 +348,7 @@ fun LazyListScope.CardsScreen(
                                 onClick = {
                                     selectedCard = null
                                     runAction {
-                                        val designId = ensureTemplateDesign(bridge, templateId)
+                                        val designId = coordinator.ensureBuiltinTemplate(templateId)
                                         coordinator.apply(card.sha256, designId, slot = slot)
                                     }
                                 },
@@ -446,9 +445,9 @@ fun LazyListScope.CardsScreen(
                                     val chosenSlot = batchSlot
                                     showBatch = false
                                     runAction {
+                                        val designId = coordinator.ensureBuiltinTemplate(templateId)
                                         var ok = 0
                                         entries.forEach { entry ->
-                                            val designId = ensureTemplateDesign(bridge, templateId)
                                             if (coordinator.apply(entry.sha256, designId, slot = chosenSlot).ok) ok++
                                         }
                                         ApplyResult(ok > 0, if (ok > 0) "已批量套用 ${DesignCatalog.label(templateId)} · $ok 张" else "没有可套用的卡片")
@@ -492,20 +491,6 @@ fun LazyListScope.CardsScreen(
             )
         }
     }
-}
-
-private fun ensureTemplateDesign(bridge: BridgeStore, templateId: String): String {
-    val id = "builtin_$templateId"
-    val config = bridge.readConfig()
-    if (config.designs.containsKey(id)) return id
-    val spec = DesignSpec(
-        id = id,
-        name = templateId.replaceFirstChar { it.uppercase() },
-        templateId = templateId,
-        sourcePath = null,
-    )
-    bridge.writeConfig(config.copy(designs = config.designs + (id to spec)))
-    return id
 }
 
 private fun List<SeenEntry>.dedupByKey(): List<SeenEntry> =

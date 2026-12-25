@@ -58,13 +58,14 @@ object AutoHookSites {
             context = "auto",
         ),
         // Diagnostic observer: Wallet's own image loader is R8-obfuscated, but every remote
-        // artwork URL still passes through android.net.Uri.parse. Observing it feeds seen.json.
+        // artwork URL still passes through android.net.Uri.parse. "observe" only records the URL
+        // in seen.json and never rewrites the argument, so it cannot break Wallet's Uri parsing.
         HookSignatureSpec(
             className = "android.net.Uri",
             methodName = "parse",
             parameterTypes = listOf("java.lang.String"),
             urlArgIndex = 0,
-            replaceMode = "arg",
+            replaceMode = "observe",
             enabled = true,
             context = "auto",
         ),

@@ -131,7 +131,7 @@ fun HookSignatureScreen(
             OutlinedTextField(
                 value = replaceMode,
                 onValueChange = { replaceMode = it.trim().lowercase() },
-                label = { Text("arg / result") },
+                label = { Text("arg / result / observe") },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
             )
@@ -162,7 +162,11 @@ fun HookSignatureScreen(
                     methodName = methodName.trim(),
                     parameterTypes = types,
                     urlArgIndex = index,
-                    replaceMode = if (replaceMode == "result") "result" else "arg",
+                    replaceMode = when (replaceMode) {
+                        "result" -> "result"
+                        "observe" -> "observe"
+                        else -> "arg"
+                    },
                     enabled = true,
                     context = contextValue,
                 )

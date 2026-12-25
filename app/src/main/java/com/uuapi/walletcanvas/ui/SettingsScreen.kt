@@ -40,7 +40,6 @@ import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.StatusInfo
 import com.uuapi.walletcanvas.core.model.TimelineKind
-import com.uuapi.walletcanvas.core.root.RootShell
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import com.uuapi.walletcanvas.core.state.StateStore
@@ -392,20 +391,11 @@ fun LazyListScope.SettingsScreen(
             AlertDialog(
                 onDismissRequest = { showRestoreAll = false },
                 title = { Text("还原全部原图") },
-                text = { Text("将移除所有卡面映射并重启 Google Wallet，自定义设计仍保留以便后续重新启用。") },
+                text = { Text("将移除所有卡面映射、关闭条件换肤规则与自动套肤，并重启 Google Wallet；自定义设计仍保留以便后续重新启用。") },
                 confirmButton = {
                     TextButton(onClick = {
                         showRestoreAll = false
-                        runAction {
-                            val next = config.copy(cards = emptyMap(), globalMode = "normal")
-                            if (!bridge.writeConfig(next)) {
-                                ApplyResult(false, "写入配置失败，请检查 root 权限")
-                            } else {
-                                RootShell.forceStopWallet()
-                                stateStore.addEvent(TimelineKind.RESTORE, "已还原全部原图")
-                                ApplyResult(true, "已还原全部原图")
-                            }
-                        }
+                        runAction { coordinator.restoreAll() }
                     }) { Text("确认") }
                 },
                 dismissButton = { TextButton(onClick = { showRestoreAll = false }) { Text("取消") } },

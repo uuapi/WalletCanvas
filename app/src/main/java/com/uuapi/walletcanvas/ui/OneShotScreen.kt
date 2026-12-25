@@ -23,6 +23,7 @@ import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.walletcanvas.core.artwork.ArtworkComposer
 import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.SeenEntry
+import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import com.uuapi.walletcanvas.oneshot.OneShotExporter
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,7 @@ fun OneShotScreen(
             } else {
                 snap.seen.forEach { entry ->
                     val designId = snap.config.cards[entry.sha256]?.listDesignId
+                        ?: ArtworkCoordinator.BUILTIN_FALLBACK_ID.takeIf { snap.config.designs.containsKey(it) }
                         ?: snap.config.designs.keys.firstOrNull { it.startsWith("builtin_") }
                     val spec = designId?.let { snap.config.designs[it] }
                     Button(

@@ -86,10 +86,12 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
     fun writeStatus(status: StatusInfo): Boolean =
         fs.writeText(path("status.json"), statusToJson(status).toString(2))
 
-    /** Read-modify-write helper used by the hook to update counters without clobbering state. */
-    fun updateStatus(transform: (StatusInfo) -> StatusInfo): Boolean {
+    /** Read-modify-write helper used by the hook to update counters without clobbering state.
+     *  Serialized on a process-wide lock so parallel hooks (status install, counter flush,
+     *  suggestion capture) cannot lose each other's updates. */
+    fun updateStatus(transform: (StatusInfo) -> StatusInfo): Boolean = synchronized(StatusLock) {
         val current = readStatus()
-        return writeStatus(transform(current))
+        writeStatus(transform(current))
     }
 
     fun readStatus(): StatusInfo {
@@ -153,6 +155,9 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
     fun clearSeen(): Boolean = fs.writeText(path("seen.json"), "")
 
     companion object {
+        /** Guards read-modify-write of status.json across all BridgeStore instances in a process. */
+        private val StatusLock = Any()
+
         fun configToJson(c: BridgeConfig): JSONObject = JSONObject().apply {
             put("version", c.version)
             put("globalMode", c.globalMode)
