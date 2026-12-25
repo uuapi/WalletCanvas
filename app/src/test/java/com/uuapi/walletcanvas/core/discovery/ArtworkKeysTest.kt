@@ -59,6 +59,20 @@ class ArtworkKeysTest {
     }
 
     @Test
+    fun canonicalize_stripsGoogleImageSizeOptionsFromPath() {
+        val bare = "https://lh3.googleusercontent.com/mIdBXrMRjO3oFRBORQBUcNNowVJWyH21ZwL0up9n0kIcfwMpUh9oGM7p"
+        assertEquals(bare, ArtworkKeys.canonicalize("$bare=w576"))
+        assertEquals(bare, ArtworkKeys.canonicalize("$bare=s480-c"))
+        assertEquals(bare, ArtworkKeys.canonicalize("$bare=w576-h300-p-k-no-nu"))
+        // Non-Google hosts keep a path-level "=" untouched.
+        assertEquals(
+            "https://example.com/card/a.png=contains=equals",
+            ArtworkKeys.canonicalize("https://example.com/card/a.png=contains=equals"),
+        )
+        assertEquals(ArtworkKeys.sha256(bare), ArtworkKeys.sha256(ArtworkKeys.canonicalize("$bare=w576")))
+    }
+
+    @Test
     fun rotatedSignedTokensMapToSameCanonicalCardKey() {
         val first = "https://example.com/card/a.png?w=400&token=old&sig=1"
         val second = "https://example.com/card/a.png?w=400&token=new&sig=2"

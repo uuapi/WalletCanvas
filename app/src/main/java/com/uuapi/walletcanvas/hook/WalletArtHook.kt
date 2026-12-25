@@ -185,6 +185,7 @@ object WalletArtHook {
 
     private fun asHttpUrl(value: Any?): String? = when (value) {
         is String -> value.takeIf { it.startsWith("http") }
+        is android.net.Uri -> value.toString().takeIf { it.startsWith("http") }
         else -> null
     }
 
@@ -195,6 +196,8 @@ object WalletArtHook {
      */
     private fun adaptArg(original: Any?, replacement: String): Any? {
         if (original is String) return replacement
+        // Image loaders (Glide's model setter) also accept Uri models; Uri has no public String constructor.
+        if (original is android.net.Uri) return runCatching { android.net.Uri.parse(replacement) }.getOrNull()
         val ctor = runCatching { original?.javaClass?.getConstructor(String::class.java) }.getOrNull()
             ?: return null
         return runCatching { ctor.newInstance(replacement) }.getOrNull()

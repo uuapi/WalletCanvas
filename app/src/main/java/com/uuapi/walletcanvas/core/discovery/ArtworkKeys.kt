@@ -25,13 +25,28 @@ object ArtworkKeys {
      * Pure string processing (no android.net.Uri) so it is covered by JVM unit tests.
      */
     fun canonicalize(url: String): String {
-        val base = url.substringBefore('?').substringBefore('#')
+        val base = stripGoogleImageOptions(url.substringBefore('?').substringBefore('#'))
         val query = url.substringAfter('?', "").substringBefore('#')
         if (query.isBlank()) return base
         val kept = query.split('&')
             .filter { it.isNotBlank() && it.substringBefore('=') in SIZE_PARAMS }
             .sorted()
         return if (kept.isEmpty()) base else "$base?${kept.joinToString("&")}"
+    }
+
+    /**
+     * Google's image CDN encodes the requested render size / crop options as a trailing
+     * `=w480` / `=s480-c` segment on the photo id (not a query parameter). Wallet's card art
+     * loader asks for `<id>=w<px>` while the url published in card data is the bare `<id>`;
+     * stripping the options lets both forms resolve to the same card key.
+     */
+    private fun stripGoogleImageOptions(base: String): String {
+        val host = base.substringAfter("://", "").substringBefore('/').substringBefore(':').lowercase()
+        if (IMAGE_HOSTS.none { host == it || host.endsWith(".$it") }) return base
+        val lastSlash = base.lastIndexOf('/')
+        if (lastSlash < 0) return base
+        val options = base.indexOf('=', lastSlash)
+        return if (options > lastSlash + 1) base.substring(0, options) else base
     }
 
     fun cardKey(url: String): CardKey = CardKey(
