@@ -2,7 +2,7 @@
 
 # WalletCanvas · Google Wallet 卡面自定义
 
-**替换 Google Wallet 支付卡卡面 · 单一替换决策点 · 四文件跨进程桥 · ApkUiKit COUI 四页签**
+**替换 Google Wallet 支付卡卡面 · 自动探测卡面入口 · 单一替换决策点 · 四文件跨进程桥 · ApkUiKit COUI 四页签**
 
 [![CI](https://github.com/uuapi/WalletCanvas/actions/workflows/android.yml/badge.svg)](https://github.com/uuapi/WalletCanvas/actions/workflows/android.yml)
 [![Release](https://img.shields.io/github/v/release/uuapi/WalletCanvas?color=4338CA&label=release)](https://github.com/uuapi/WalletCanvas/releases)
@@ -44,9 +44,9 @@
   - [相似卡防混淆](#相似卡防混淆)
   - [多图层与照片主色叠加](#多图层与照片主色叠加)
   - [原卡保留换肤](#原卡保留换肤)
-  - [自动探测图片加载入口（实验）](#自动探测图片加载入口实验)
+  - [自动探测卡面入口](#自动探测卡面入口)
   - [智能位点推荐](#智能位点推荐)
-  - [M0 位点编辑器](#m0-位点编辑器)
+  - [手动位点编辑器（兜底）](#手动位点编辑器兜底)
   - [快捷设置磁贴与自愈巡检](#快捷设置磁贴与自愈巡检)
   - [版本历史、标签与批量套用](#版本历史标签与批量套用)
   - [设计管理页与设计包](#设计管理页与设计包)
@@ -75,13 +75,13 @@
 | 步骤 | 操作 | 完成标志 |
 |---|---|---|
 | 1 | LSPosed 中启用模块，作用域只勾选 **Google Wallet**，重启 Google Wallet | 「状态」页结论卡从「尚未收到 Hook 进程状态」变为「正在定位 / 已挂载」 |
-| 2 | 「状态」→「配置 Hook 位点」，按 [M0 探针指南](docs/M0-探针指南.md) 填写当前 Wallet 版本的卡面 URL 入口并保存 | 「挂载点」指标大于 0，检查项「卡面入口」显示 **通过** |
+| 2 | 打开一次 Google Wallet，模块按当前安装包的类结构自动定位图片加载入口，无需填写类名；探测不到时再到「状态 → 配置 Hook 位点」按 [M0 探针指南](docs/M0-探针指南.md) 手动补充 | 「挂载点」指标大于 0，检查项「卡面入口」显示 **通过**，「设置 → 卡面入口位点」顶部列出自动探测结果 |
 | 3 | 打开一次 Google Wallet 并浏览卡片列表 | 「卡片」页出现已识别卡面 URL 条目 |
 | 4 | 「卡片」页选择目标卡片 →「选择卡面」→ 选一套内置设计 | 卡片状态变为 **已换肤**，Wallet 重启后卡面生效 |
 
 之后「状态」页的结论卡会直接给出当前结论与原因：未挂载、未配置位点、未识别到 URL 或已生效，不用翻日志。
 
-> 需要 **Root + LSPosed（libxposed API 102）**。模块不硬编码混淆类名，首次使用必须完成第 2 步的位点配置；Wallet 升级后入口若变化，只需更新位点，无需重装模块。也可以在「设置 → Hook 位点」开启实验性的 **自动探测图片加载入口**，由模块尝试 Hook Glide / Coil 的加载入口，免填混淆类名。
+> 需要 **Root + LSPosed（libxposed API 102）**。模块不在代码中固化混淆类名：默认开启 **自动探测卡面入口**，首次打开 Google Wallet 时由模块解析安装包里的 `classes*.dex`，按结构找到图片请求构建器并自动挂载；Wallet 升级导致类名变化时会自动重新扫描，无需重装模块。手动位点只在自动探测不到时作为兜底。
 
 ---
 
@@ -120,7 +120,7 @@ flowchart LR
 |---|---|---|---|
 | 磁盘缓存文件 | `gwallet-cardart` | 覆写 `cache/image_manager_disk_cache/<sha256(url)>.0`，必要时构造缓存项并补写 Glide journal | 依赖固定缓存路径与 Glide 内部格式，常驻监听（`inotifyd`）复杂，无法区分卡片语义 |
 | 渲染层 | `ZetaCard` | Hook 渲染节点替换位图 | 依赖渲染框架实现，版本更新与混淆变化影响面大 |
-| **图片加载入口（本模块）** | WalletCanvas | Hook 接收卡面 URL 的方法，把 `https://…` 替换为 `file://…/artworks/<hash>.png` | 需要为每个 Wallet 版本配置入口位点 |
+| **图片加载入口（本模块）** | WalletCanvas | Hook 接收卡面 URL 的方法，把 `https://…` 替换为 `file://…/artworks/<hash>.png` | 需要定位当前 Wallet 版本的入口位点（本模块自动探测，手动位点兜底） |
 
 入口替换的好处是：替换后的图片仍由 Wallet 自己的图片加载库缓存与解码，缓存键、圆角裁切与渲染流程全部沿用原生逻辑；模块只需要维护「URL → 本地文件」这一张映射。
 
@@ -138,14 +138,16 @@ flowchart TB
         COORD --> ROOT["RootShell<br/>su 写文件 / 重启 Wallet"]
     end
     subgraph WALLET["Google Wallet 进程（LocalFs）"]
-        XM["XposedMain"] --> HOOK["WalletArtHook<br/>按 hookSignatures 安装"]
+        XM["XposedMain"] --> HOOK["WalletArtHook<br/>自动探测 + 手动位点"]
+        PROBE["AutoHookSites.probe()<br/>classes*.dex 结构筛选"] --> HOOK
         HOOK --> RESP["ArtworkResponder.resolve()<br/>唯一决策点"]
         RESP --> LOADER["图片加载库"]
     end
     ROOT -- "config.json" --> HOOK
     ROOT -- "artworks/hash.png" --> RESP
     RESP -- "seen.json（追加）" --> UI
-    HOOK -- "status.json" --> UI
+    HOOK -- "auto-hooks.json 缓存" --> PROBE
+    HOOK -- "status.json（含 autoSites）" --> UI
 ```
 
 ### 替换决策
@@ -180,14 +182,15 @@ flowchart TB
 
 ### Hook 位点矩阵
 
-`WalletArtHook` 读取 `config.json` 中启用的 `hookSignatures`，按「完整类名 + 方法名 + 参数类型（可留空）」在 Wallet 的 `ClassLoader` 中查找方法并安装拦截：
+`WalletArtHook` 读取 `config.json` 中启用的 `hookSignatures`，并在 `autoImageLoaderHook` 开启时自动探测当前 Wallet 安装包的图片请求构建器；两类位点都按「完整类名 + 方法名 + 参数类型（可留空）」在 Wallet 的 `ClassLoader` 中查找方法并安装拦截：
 
 | 位点类型 | `replaceMode` | 匹配条件 | 拦截行为 |
 |---|---|---|---|
 | **URL 参数入口（推荐）** | `arg` | 类名 + 方法名 + 参数类型完全一致；参数类型留空表示不限定 | 取 `urlArgIndex` 指向的实参，若为 `http` 字符串则交给 `resolve()`；命中时替换该实参后调用原方法；未命中直接调用原方法，不再扫描其他参数 |
 | **URL 返回值入口** | `result` | 同上 | 先执行原方法，返回值是 `http` 字符串时交给 `resolve()` 替换 |
 | **参数兜底扫描** | `arg` | 同上 | `urlArgIndex` 位置不是 URL 时，扫描其余 `String` 参数，对首个可替换的 URL 做替换 |
-| **自动探测位点（实验）** | `arg` | 开启 `autoImageLoaderHook` 后，尝试 Wallet 类加载器中的 Glide / Coil 加载入口 | 依次尝试 `RequestBuilder#load(String)`、`RequestManager#load(String)`、`RequestBuilder#load(Object)`、`coil(.3).request.ImageRequest$Builder#data(Object)`；与手动位点重复的签名自动跳过，命中后以 `auto` 上下文记录 |
+| **自动探测位点（默认开启）** | `arg` | 开启 `autoImageLoaderHook` 后，先试内置 Glide / Coil 候选；再扫描 Wallet 进程加载的 APK 内 `classes*.dex`，按结构筛选图片请求构建器（见[自动探测卡面入口](#自动探测卡面入口)） | 对探测到的类，所有 `(Object) → 自身` 与 `(String) → 自身` 方法都装 `arg` 位点（Object 在前）；命中已映射卡片时替换为本地 `file://`，以 `auto` 上下文记录；与手动位点重复的签名自动跳过 |
+| **自动观察位点** | `observe` | `android.net.Uri#parse(String)` | 只把 URL 记入 `seen.json`，不改参数 |
 
 - 参数类型适配：`String` 直接替换；非 `String`（如 `GlideUrl` 一类模型）尝试调用其单 `String` 构造器构造新实例；**无法安全适配时返回原参数放行**，不会把 String 塞进对象参数导致 `ClassCastException`；
 - 找不到类或方法时跳过该位点，不抛异常、不阻塞安装，其余位点继续；
@@ -217,6 +220,7 @@ App 与 Wallet 之间不通过 Binder 或广播通信，只通过 Wallet 私有�
 ├── config.json          # 全局模式、卡片映射、设计定义、Hook 位点
 ├── seen.json            # Hook 捕获的卡面 URL（JSON Lines，追加写）
 ├── status.json          # 注入状态、已挂载位点数、失败原因
+├── auto-hooks.json      # 自动探测结果缓存（Hook 写、Hook 读，App 经 status.json 展示）
 └── artworks/<hash>.png  # 合成后的卡面图片
 ```
 
@@ -224,7 +228,8 @@ App 与 Wallet 之间不通过 Binder 或广播通信，只通过 Wallet 私有�
 |---|---|---|---|---|
 | `config.json` | App（`RootFs`） | Hook（`LocalFs`） | JSON | `globalMode`、`cards`（`listDesignId` / `tapDesignId` / `enabled` / `revision`）、`designs`、`hookSignatures`、`autoSkinNewCards`、`autoImageLoaderHook`，以及预留的 `rules` |
 | `seen.json` | Hook（`LocalFs`） | App（`RootFs`） | 每行一条 JSON | `url`、`sha256`（规范化 URL 摘要）、`context`、`seenAt`；重复观察按 10 分钟冷却合并，超过 600 行压缩为最近 300 条；App 读取最近 300 条并按 `sha256` 去重 |
-| `status.json` | Hook | App | JSON | `state`（`idle` / `loading` / `active` / `failed`）、`walletVersion`、`hookSites`、`lastUpdate`、`message`，节流写入的 `resolveCount` / `hitCount` / `lastResolve`，以及自动位点调用栈产生的 `suggestedSites` |
+| `status.json` | Hook | App | JSON | `state`（`idle` / `loading` / `active` / `failed`）、`walletVersion`、`hookSites`、`replaceSites`、`lastUpdate`、`message`，节流写入的 `resolveCount` / `hitCount` / `lastResolve`，本次挂载的结构探测位点 `autoSites`，以及内置 Glide / Coil 自动位点调用栈产生的 `suggestedSites` |
+| `auto-hooks.json` | Hook（`LocalFs`） | Hook（`LocalFs`） | JSON `{"version":2,"sites":[...]}` | 结构探测缓存：每次启动先用 `AutoHookSites.resolves()` 逐条反射校验，方法不再存在或探测算法版本变化时自动重新扫描 dex；Hook 只写这个文件，不改 `config.json` |
 | `artworks/<hash>.png` | App | Hook / Wallet 图片加载库 | PNG（Base64 传输、落盘前解码为二进制） | `<hash> = sha256("$designId:${spec.updatedAt}")`；另有 `__privacy.png`、`__demo.png` 两个全局模式资源 |
 
 - `BridgeStore` 是这套协议的唯一实现：Hook 侧用 `LocalFs`，App 侧用 `RootFs`，两侧共用同一份 JSON 序列化与反序列化代码；
@@ -242,7 +247,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 | **状态** | 标题与「重新检测」；`AuroraBackground` 极光结论卡（`StatusTag` + 结论 + 最近一次 `status.message`，Wallet 更新且位点失效时顶部告警）；2×2 指标瓦片（ROOT / 挂载点 / 已套卡面 / 已识别 URL）；「检查项」`GroupCard`（Root 权限 / LSPosed 注入 / 卡面入口 / 替换命中次数与最近 URL / Wallet 版本）；「命中趋势」迷你折线图；「推荐位点」`GroupCard`；「反馈」`GroupCard`（记录 / 分享 / 复制诊断报告、配置 Hook 位点、最近状态更新、重启 Wallet、清空已识别 URL、一键修复） |
 | **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计（先选模板与槽位）、一键隐私素卡；已识别卡片区含 **`StyleSearchField` 搜索**（URL / 摘要 / 上下文 / 标签）、**`SegmentedTabs` 状态筛选**（全部 / 已换肤 / 原图）与 **`StyleChip` 标签筛选行**；卡片列表（类型标签、`sha256` 前 12 位、`context`、`#标签`、已隐藏 / 轮换标记、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 回退 / 还原」）；`StyleBottomSheet` 含推荐模板、单卡隐藏开关、槽位选择、10 套模板网格、素材库入口、自定义设计入口、标签与多设计轮换 |
 | **时间线** | 「清空本地时间线」；最近事件列表（标题、`TimelineKind` 标签、详情、时间），记录换肤、还原、备份与状态变更，最多保留 200 条 |
-| **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、Hook 位点（卡面入口位点 M0 探针、自动探测图片加载入口实验开关）、自动化（隐私素卡 / 新卡自动套肤 / 自愈巡检 / 自动本地备份）、场景规则（深色自动换肤 / 每天定时 / 周末定时 / 每日轮换 / 充电中换肤 / 低电量换肤）、隐私与安全（应用锁 / 防截屏 / 隐私素卡颜色）、数据（设计管理 / 导出备份文件 / 导入备份文件 / 配置快照到时间线 / 单次写入缓存 OneShot / 立即自愈巡检 / 还原全部原图并卸载） |
+| **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、Hook 位点（卡面入口位点、自动探测卡面入口开关）、自动化（隐私素卡 / 新卡自动套肤 / 自愈巡检 / 自动本地备份）、场景规则（深色自动换肤 / 每天定时 / 周末定时 / 每日轮换 / 充电中换肤 / 低电量换肤）、隐私与安全（应用锁 / 防截屏 / 隐私素卡颜色）、数据（设计管理 / 导出备份文件 / 导入备份文件 / 配置快照到时间线 / 单次写入缓存 OneShot / 立即自愈巡检 / 还原全部原图并卸载） |
 
 > 所有 `su` 读写（读取状态、合成与写入卡面、重启 Wallet）都在 `Dispatchers.IO` 执行，页面先渲染标题与「正在读取…」占位，完成后再显示数据；连续点击会由 busy 标记拦截，避免重复触发。
 
@@ -272,7 +277,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 「设置 → 自动化 → 新卡自动套肤」开启后，`ArtworkResponder` 在未命中 `cards` 映射且上下文不是 `auto` 时，回退到 `config.designs` 中第一个 `builtin_*` 设计（默认 `builtin_gradient`）；开启时若不存在内置设计，协调器会自动创建并发布 `builtin_gradient` 的卡面图片。整个回退发生在 Hook 进程内，**不依赖 App 常驻或后台任务**。
 
-> 该回退刻意跳过 `auto` 上下文：实验性的 Glide / Coil 自动位点会看到 Wallet 内所有图片，若不排除会把非卡面图片也替换掉。
+> 该回退刻意跳过 `auto` 上下文：自动位点会看到 Wallet 内所有图片，若不排除会把非卡面图片也替换掉。
 
 ### 设计编辑器：照片、参数、预览、双槽位与配方
 
@@ -377,39 +382,41 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 - 下载失败会回退关闭开关并提示（部分卡面 URL 可能依赖 Wallet 登录态或已过期）；
 - `DesignSpec.originalPath` 与 `preserveOriginalBadge` 一并写入 `config.json`，重新合成时同样生效。
 
-### 自动探测图片加载入口（实验）
+### 自动探测卡面入口
 
-「设置 → Hook 位点 → 自动探测图片加载入口（实验）」写入 `config.json` 的 `autoImageLoaderHook` 并重启 Wallet。开启后 `WalletArtHook` 在手动位点之外，依次尝试 Wallet 类加载器中的常见图片加载入口：
+「设置 → Hook 位点 → 自动探测卡面入口」写入 `config.json` 的 `autoImageLoaderHook`（默认开启；旧配置里显式关闭的保持关闭）。开启后 `WalletArtHook` 每次 Wallet 启动时先尝试内置的 Glide / Coil 入口；对 Glide 被 R8 重打包的 Wallet，再由 `AutoHookSites.probe()` 读取进程自己的 APK 并解析 `classes*.dex`，**按类结构而不是类名**筛选图片请求构建器：
 
-| 候选位点 | 方法签名 | 说明 |
-|---|---|---|
-| Glide | `com.bumptech.glide.RequestBuilder#load(String)` | 卡面 URL 进入请求构建器的主入口 |
-| Glide | `com.bumptech.glide.RequestManager#load(String)` | `RequestManager` 上的等价入口 |
-| Glide | `com.bumptech.glide.RequestBuilder#load(Object)` | 部分版本经泛型重载进入 |
-| Coil 2 | `coil.request.ImageRequest$Builder#data(Object)` | Coil 2 的模型入口 |
-| Coil 3 | `coil3.request.ImageRequest$Builder#data(Object)` | Coil 3 的模型入口 |
-| 通用 | `android.net.Uri#parse(String)` | 框架稳定入口：任何远程卡面 URL 都会经过这里；命中已映射卡片时把 `http(s)` 换成 `file://`，由 Wallet 自带的图片库加载本地 PNG |
+| 步骤 | 实现 |
+|---|---|
+| 定位 APK | `ClassLoader.getResources("AndroidManifest.xml" / "classes.dex")` 解析 `jar:file:` 路径，失败时回退 `/proc/self/maps`（`DexClasses.apkPaths`） |
+| 解析 DEX | 纯 Kotlin 最小 DEX 读取器（`DexClasses`）：string / type / proto / method id 与 `class_data` 的 ULEB128，不引入 DexKit |
+| 结构筛选 | 同时存在 `(Object) → 自身` 与 `(String) → 自身` 的实例 setter；**strict** 还要求类中有参数含 `ImageView` 的方法，**relaxed** 还要求有 `(Bitmap 或 Drawable) → 自身` setter；strict 为空才退回 relaxed（上限 8 个类） |
+| 反射确认 | 类必须是 public 具体类，返回类型满足 `returnType.isAssignableFrom(clazz)`；收集所有 `(Object)` 与 `(String)` setter，Object 排在前面，生成 `replaceMode = arg`、`urlArgIndex = 0`、`context = auto` 的位点 |
+| 缓存与失效 | 结果写入 `auto-hooks.json`（带探测算法版本号）；下次启动先用 `AutoHookSites.resolves()` 逐条校验类与方法仍可解析，Wallet 升级改名导致失效或版本号变化时自动重新扫描 |
 
-- 只安装实际存在的类与方法；与手动配置签名重复的候选自动跳过；
-- 自动位点以 `context = "auto"` 记录到 `seen.json`，在「卡片」页的条目摘要中可见；
-- **实测（Wallet 26.46.1021153640）**：Google Wallet 用 R8 混淆了 Glide / Fife，`com.bumptech.glide.RequestBuilder` 等类在 APK 中已不存在，Glide / Coil 候选全部跳过；而 `android.net.Uri#parse` 能稳定挂载并完成替换（套用后卡片立即变为本地设计，还原后恢复原图）。该版本卡面 URL 形如 `https://lh3.googleusercontent.com/...`，`sha256(url)` 与 Wallet Glide 磁盘缓存文件名一致；
-- **实验性**：自动位点会捕获 Wallet 内所有图片 URL（头像、图标等），`seen.json` 与「卡片」页会出现非卡面条目；映射替换仍只作用于已配置的卡片，未配置时不会改动任何图片（`autoSkinNewCards` 也不作用于 `auto` 上下文）。
+- **内置候选优先**：`com.bumptech.glide.RequestBuilder#load(String)`、`RequestManager#load(String)`、`RequestBuilder#load(Object)`、`coil(.3).request.ImageRequest$Builder#data(Object)`；另有 `android.net.Uri#parse(String)` 以 `observe` 模式只记录 URL，不修改参数；
+- 只挂载实际存在的类与方法；与手动 `hookSignatures` 重复的签名自动跳过，手动位点照常安装并作为兜底；
+- 自动位点统一使用 `context = "auto"`：只替换在「卡片」页映射过的卡片，不对未映射图片套用 `autoSkinNewCards`；候选卡面 URL 仍按冷却合并写入 `seen.json`，供「卡片」页识别新卡；
+- `status.json` 的 `autoSites` 记录本次挂载的自动位点，`message` 形如「已挂载 3 个卡面入口（配置 0 · 自动 3，97 ms）」；「设置 → 卡面入口位点」顶部只读列出自动探测结果，「状态」页的「卡面入口」检查项同步显示自动数量；
+- 日志（tag `WalletCanvas`）：`auto probe: apks=… strict=… relaxed=… sites=… in N ms`、`auto probe candidate: <class> setters=…`、`auto probe sites: …`；命中缓存时为 `auto probe: reusing N cached site(s)`；
+- **实测（Wallet 26.46.1021153640，5 个 dex 共 53,118 个类）**：Glide / Coil 已被 R8 重打包（`com.bumptech.glide.*` 类不存在），结构探测 strict 唯一命中 `pcm`，其 `f(Object)`、`i(Object)`、`g(String)` 三个 setter 都委托到 `i(Object)`；清空手动位点、只保留卡片映射后重开 Wallet，自动挂载 3 个位点（探测耗时约 95–105 ms），Krak 卡（MAz 卡面）仍正常显示 Diagonal 设计。该结果完全来自运行时 dex 结构，仓库中没有任何混淆名常量；
+- **提示**：自动探测依赖当前版本仍保留图片请求构建器的上述形态；如果 Wallet 未来把加载链改成不再具备这些 setter，探测会返回空列表，此时在「手动位点」填写兜底即可。
 
 ### 智能位点推荐
 
-开启自动探测后，每当自动位点命中一条已映射的卡面 URL，`WalletArtHook.captureSuggestion()` 会遍历当前线程调用栈，找到第一个位于 `com.google.android.apps.walletnfcrel` 包下的 Wallet 栈帧，反射其同名方法并生成候选 `HookSignatureSpec`（优先选择含 `String` 参数的重载，`urlArgIndex` 取首个 `String` 参数位置）：
+每当**内置 Glide / Coil 候选位点**（`AutoHookSites.isBuiltinCandidate`）命中一条已映射的卡面 URL，`WalletArtHook.captureSuggestion()` 会遍历当前线程调用栈，找到第一个位于 `com.google.android.apps.walletnfcrel` 包下的 Wallet 栈帧，反射其同名方法并生成候选 `HookSignatureSpec`（优先选择含 `String` 参数的重载，`urlArgIndex` 取首个 `String` 参数位置）。结构探测得到的位点本身已是 Wallet 的图片请求构建器，不会触发推荐：
 
 - 最多保留 3 个不同签名，写入 `status.json` 的 `suggestedSites`；
 - 「状态」页出现「推荐位点」卡片，可单个「采用」或「全部采用」，写入 `hookSignatures` 并重启 Wallet；
-- 采用后即可关闭实验性自动探测开关，只保留 Wallet 自身入口，避免捕获无关图片。
+- 采用后即可关闭自动探测开关，只保留 Wallet 自身入口，避免观察位点继续记录无关图片。
 
-### M0 位点编辑器
+### 手动位点编辑器（兜底）
 
-入口在「状态 → 配置 Hook 位点」与「设置 → 卡面入口位点（M0 探针）」：
+入口在「状态 → 配置 Hook 位点」与「设置 → Hook 位点 → 卡面入口位点」。页面顶部只读展示自动探测结果（自动探测已关闭 / 尚未探测到入口 / 已探测列表），下方为手动位点：
 
 - 已有位点列表：勾选启停、查看签名摘要（方法名、参数类型、`replaceMode#urlArgIndex`、`context`）、删除；
 - 新增位点：完整类名、方法名、参数类型（逗号分隔，可留空）、URL 参数下标（校验非负整数）、替换方式（`arg` / `result`）、上下文（留空自动推断，或显式 `list` / `tap` / `auto`）；
-- 「保存并重启 Wallet」写入 `config.json` 的 `hookSignatures` 并 `force-stop` Wallet，下次注入按新位点安装。
+- 「保存并停止」写入 `config.json` 的 `hookSignatures` 并 `force-stop` Wallet，下次注入按新位点安装。
 
 定位方法见 [`docs/M0-探针指南.md`](docs/M0-探针指南.md)。
 
@@ -448,7 +455,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 ### 首次引导与一键修复
 
-- **首次引导**：`StateStore.onboardingDone` 为 false 时，首次打开显示三步引导底部面板（启用模块与作用域 → 配置位点或开启自动探测 → 浏览卡片后套用设计），点「开始使用」后不再出现；
+- **首次引导**：`StateStore.onboardingDone` 为 false 时，首次打开显示三步引导底部面板（启用模块与作用域 → 打开 Wallet 自动探测入口 → 浏览卡片后套用设计），点「开始使用」后不再出现；
 - **一键修复**：状态页「反馈」新增「一键修复（巡检 + 清空 URL + 重启 Wallet）」，依次执行 `selfHeal()`、清空 `seen.json`、强制停止 Wallet，并在 Toast 中回报巡检结果；同时新增「复制诊断报告」到剪贴板；
 - **卡片标签筛选**：卡片页在搜索框与「全部 / 已换肤 / 原图」筛选下方增加标签筛选行（由已映射卡片的 `tag` 去重生成），可与搜索、状态筛选叠加。
 
@@ -474,7 +481,8 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 ## 兼容性与降级设计
 
-- **不硬编码混淆名**：Hook 位点完全由配置驱动；类或方法缺失只跳过该位点并记录原因，不影响其他位点，也不改变 Wallet 原行为；
+- **不硬编码混淆名**：Hook 位点来自运行时结构探测与 `config.json`；类或方法缺失只跳过该位点并记录原因，不影响其他位点，也不改变 Wallet 原行为；
+- **自动探测可降级**：探测只依赖公开 API（`ClassLoader.getResources` / `/proc/self/maps` + 纯 Kotlin DEX 读取），任一环节失败都返回空列表，手动位点照常安装；`auto-hooks.json` 以探测算法版本 + 反射校验双重失效；
 - **失败不抛给宿主**：安装流程与每个位点的安装均以 `runCatching` 包裹；`resolve()` 的每一层判断失败都返回 `null` 放行原 URL；参数无法安全适配时保留原参数；
 - **异步安装**：Hook 安装在单线程守护 executor 中执行，`status.json` 先写 `loading` 再异步更新，不阻塞 Wallet 冷启动；
 - **热路径不做重 I/O**：Hook 侧缓存配置快照（按文件 stamp 失效）、合并重复 `seen` 观察、周期性压缩 `seen.json`；App 侧所有 `su` 读写与图片合成都在 `Dispatchers.IO` 执行；
@@ -484,8 +492,8 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 当前版本的已知边界：
 
-- **M0 阶段仍以手动位点为主**：已提供实验性的 Glide / Coil 自动探测与调用栈推荐位点，但基于稳定反射 + DexKit 结构定位的完整自动发现尚未实现；
-- **自动位点会捕获非卡面图片**：实验开关开启后 `seen.json` 与「卡片」页会出现无关条目，尚未做 URL 过滤；推荐位点依赖自动位点命中已映射 URL 后才会产生；
+- **自动探测依赖图片请求构建器形态**：结构筛选假设图片请求构建器同时保留 `(Object)` / `(String)` setter 与 `ImageView` 目标或 `Bitmap` / `Drawable` setter；Wallet 若大改加载链（换用其它图片库或去掉这些 setter）可能探测不到，此时用手动位点兜底；
+- **自动位点只替换已映射卡片**：`context = "auto"` 不参与 `autoSkinNewCards`；`Uri.parse` 观察位点仍会把非卡面 URL 记入 `seen.json`（候选卡面 URL 与 `seen.json` 尚未做 URL 过滤），推荐位点仅在内置 Glide / Coil 候选命中已映射 URL 时产生；
 - **上下文判定仍以启发式为主**：位点可显式指定 `context` 字段，未指定时按声明类名关键字推断，不保证覆盖所有版本；
 - **原卡下载受 URL 可用性限制**：部分卡面 URL 依赖 Wallet 登录态或会过期，下载失败时自动回退为不保留原卡；圆角遮罩仅当原图本身带透明圆角时生效；
 - **贴纸无内置素材库**：图片贴纸需自行通过 SAF 导入，保存在 App 私有目录 `files/stickers/`，不随设计包迁移；
@@ -599,8 +607,8 @@ LSPosed 管理器的「仓库」页读的是 `modules.lsposed.org`，背后是**
 1. 确认设备具备 **Root**、**LSPosed（libxposed API 102）** 与 Google Wallet（`com.google.android.apps.walletnfcrel`）；
 2. 从 [Releases](https://github.com/uuapi/WalletCanvas/releases) 下载已签名 APK 并安装；
 3. 在 LSPosed 中启用 WalletCanvas，作用域**只勾选 Google Wallet**，重启 Google Wallet；
-4. 打开 WalletCanvas →「状态」→「配置 Hook 位点」，按 [M0 探针指南](docs/M0-探针指南.md) 填写当前 Wallet 版本的卡面 URL 入口，点「保存并重启 Wallet」；
-5. 打开一次 Google Wallet 浏览卡片列表，回到 WalletCanvas「卡片」页确认出现已识别 URL，再选择设计套用。
+4. 打开一次 Google Wallet 并浏览卡片列表，模块会按当前安装包的类结构自动探测并挂载卡面入口（结果写入 `status.json` 的 `autoSites` 与 `auto-hooks.json` 缓存）；
+5. 回到 WalletCanvas「卡片」页确认出现已识别 URL，选择设计套用；若「状态」页提示尚未配置入口，再到「状态 → 配置 Hook 位点」按 [M0 探针指南](docs/M0-探针指南.md) 手动填写位点。
 
 > 本模块使用独立签名 `CN=uuapi Personal Android Signing`。若设备上装过其他签名或包名的同族模块，请先卸载旧版；两个卡面模块同时启用可能对同一批卡面 URL 各做一次替换。
 
@@ -627,11 +635,12 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 | 现象 | 大概率原因 | 怎么确认 / 处理 |
 |---|---|---|
 | 状态页结论卡显示「尚未收到 Hook 进程状态」 | 模块未启用、作用域未勾选、Wallet 未重启，或 Wallet 尚未启动过 | 检查 LSPosed 作用域与启用状态，强行停止 Google Wallet 后重新打开，再点「重新检测」 |
-| 状态页显示「未能挂载卡面入口，请检查 M0 位点配置」 | `hookSignatures` 为空，或类名 / 方法名 / 参数类型与当前版本不一致 | 看 `status.json` 的 `message` 与「挂载点」数值；按 [M0 探针指南](docs/M0-探针指南.md) 重新定位位点 |
+| 状态页显示「未能挂载卡面入口，请检查卡面入口位点」 | 自动探测未命中且 `hookSignatures` 为空，或手动类名 / 方法名 / 参数类型与当前版本不一致 | 看 logcat 中 `WalletCanvas` 的 `auto probe: apks=… strict=… relaxed=…` 与 `status.json` 的 `message` / `autoSites`；按 [M0 探针指南](docs/M0-探针指南.md) 手动填写位点 |
+| 自动探测不到任何位点 | Wallet 版本的图片请求构建器不符合结构特征，或 APK 内 dex 无法读取 | 看 logcat 的 `auto probe:` 行：`apks=0` 表示没找到 APK 路径，`strict=0 relaxed=0` 表示结构未命中；在「手动位点」兜底 |
 | 状态页「挂载点」大于 0，但「卡片」页没有 URL | 位点命中了方法，但不是实际加载卡面 URL 的调用点 | 找更靠近图片加载库（Glide / Coil）调用的入口，加入位点列表后保存 |
 | 「卡片」页有 URL，套用后卡面不变 | 映射未写入、图片未生成，或 Wallet 未重启 | 检查 `config.json` 的 `cards` 与 `artworks/` 下对应 PNG；确认 root 可用后重新套用一次 |
 | 保存设计 / 套用提示写入失败 | 无 root，或 `su` 被拒绝 | 状态页「ROOT」指标应为「可用」；检查 Magisk / KernelSU 授权 |
-| Wallet 更新后失效 | 新版本混淆名变化 | 只需在「配置 Hook 位点」更新位点，无需重装模块 |
+| Wallet 更新后失效 | 新版本混淆名变化 | 重启 Wallet 后缓存校验失败会自动重新扫描；仍无效时在「配置 Hook 位点」手动更新，无需重装模块 |
 | 隐私素卡没有覆盖全部卡片 | `artworks/__privacy.png` 尚未生成或写入失败 | 切换一次「隐私素卡模式」触发重新生成，再检查 `artworks/` 目录 |
 | 状态页一直显示 `loading` | 注入线程异常或 Wallet 在安装期间被杀 | 重启 Wallet 再看 `status.json`；若仍为 `loading`，检查 logcat 中 `WalletCanvas` 标签 |
 
@@ -644,7 +653,7 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 | 工作层 | Glide 磁盘缓存覆写（`inotifyd` + journal） | 渲染层 Hook | **URL 加载入口 Hook** |
 | Root | 必需（常驻 / 临时） | 不需要 | App 侧需要（写桥文件、重启 Wallet）；Hook 进程本身不需要 |
 | 卡面来源 | 预写缓存文件 | 渲染替换 | `https://…` → `file://…/artworks/<hash>.png` |
-| 位点适配 | 固定缓存路径 | 自适应发现 | **配置驱动 + 可选 Glide / Coil 自动探测（实验）** |
+| 位点适配 | 固定缓存路径 | 自适应发现 | **默认自动探测（DEX 结构筛选，兼容 R8 混淆）+ 手动位点兜底** |
 | 内置设计 | — | 6 套 + 照片编辑器 | **10 套自有模板 + 在线素材库（Cardentify / CardArt）+ 照片导入 + 亮度/阴影/卡名/色标 + 实时预览** |
 | 列表 / 刷卡双卡面 | — | — | **✓（列表 / 刷卡 / 两者槽位 + 位点 `context`）** |
 | 新卡自动套肤 | — | — | **✓（Hook 侧内置设计回退）** |
@@ -653,7 +662,7 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 | 相似卡防混淆 | — | — | **✓（按卡片派生色标）** |
 | 自愈巡检 | — | — | **✓（打开应用时 + 手动触发）** |
 | Wallet 更新告警 | — | — | **✓（版本变化且位点为 0 时提示）** |
-| 智能位点推荐 | — | 自适应发现 | **✓（自动位点调用栈反推 Wallet 入口）** |
+| 智能位点推荐 | — | 自适应发现 | **✓（内置 Glide / Coil 自动位点调用栈反推 Wallet 入口）** |
 | 原卡保留换肤 | 保留圆角 / 透明区 | — | **✓（下载原图：圆角遮罩 + 徽标保留）** |
 | 多图层 / 主色 / 定时轮换 | — | 照片编辑器 | **✓（文字 / 色块 / 圆点图层、照片主色叠加、深色 / 定时 / 每日轮换）** |
 | 文件级备份 / OneShot | — | ZIP 备份 | **✓（JSON 文件导入导出、OneShot 界面）** |
@@ -687,7 +696,9 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 - [x] **0.1.5**：单卡隐藏、每卡多设计轮换、充电中 / 低电量规则、卡类型识别与推荐模板、照片旋转翻转与居中裁剪、编辑器 20 步撤销重做、文字字体、光泽与描边、主色一键渐变、设计管理页与设计包导入导出、模板收藏与最近使用、命中趋势折线图
 - [x] **0.1.6**：图片贴纸图层与全部图层旋转、徽标保留比例滑块、碳纤 / 颗粒 / 棱镜三套新模板、应用锁与防截屏、隐私素卡自定义颜色、首次引导、状态页一键修复与复制诊断报告、卡片标签筛选
 - [x] **0.1.10**：移除 ZetaCard 风格的 6 套内置素材（保留 10 套自有程序化模板）；新增在线卡面素材库（Cardentify 全量索引 + CardArt 搜索，单张按需下载并导入设计编辑器）
-- [ ] **M1**：基于 DexKit 的离线位点候选扫描（不依赖自动位点先命中）；原卡徽标区域手动框选；贴纸内置素材库
+- [x] **0.1.12**：ApkUiKit UI 重构；`Uri` 模型参数替换与 Google 图片尺寸后缀规范化；Wallet 26.46 实测位点
+- [x] **0.1.13**：自动探测卡面入口（解析 `classes*.dex` 结构定位图片请求构建器，默认开启、带版本缓存与反射校验），App 位点页只读展示自动探测结果，手动位点降级为兜底
+- [ ] **M1**：原卡徽标区域手动框选；贴纸内置素材库
 - [ ] **M2**：中英双语界面（文案抽取到 `strings.xml` + `values-en`）
 - [ ] **M3**：差异化能力（F1–F9 / U1–U6）：品牌基因保留换肤增强、场景化自动换肤扩展、相似卡防混淆增强
 

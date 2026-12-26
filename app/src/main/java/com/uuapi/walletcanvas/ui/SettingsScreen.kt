@@ -174,15 +174,15 @@ fun LazyListScope.SettingsScreen(
         GroupCard {
             SettingsActionRow(
                 icon = R.drawable.ic_ui_code,
-                title = "卡面入口位点（M0 探针）",
-                summary = "当前 ${config.hookSignatures.count { it.enabled }} 个生效位点 · 填写当前 Wallet 版本类名与方法",
+                title = "卡面入口位点",
+                summary = "自动探测结果与手动位点（兜底）· 当前手动 ${config.hookSignatures.count { it.enabled }} 个",
                 onClick = { showHookEditor = true },
             )
             RowDivider()
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_search,
-                title = "自动探测图片加载入口（实验）",
-                summary = "尝试 Hook Glide / Coil 的加载入口，免填混淆类名；识别结果会出现在卡片页",
+                title = "自动探测卡面入口",
+                summary = "按当前 Wallet 安装包的类结构定位图片加载入口（兼容 R8 混淆），重开 Wallet 自动挂载；关闭后只用下方手动位点",
                 checked = config.autoImageLoaderHook,
             ) { enabled ->
                 runAction { coordinator.setAutoImageLoaderHook(enabled) }

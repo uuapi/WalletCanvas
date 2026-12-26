@@ -27,17 +27,34 @@ object WalletArtHook {
         try {
             val config = bridge.readConfig()
             val manual = config.hookSignatures.filter { it.enabled }
-            val auto = if (config.autoImageLoaderHook) {
-                AutoHookSites.candidates().filterNot { candidate ->
-                    manual.any { AutoHookSites.sameSignature(it, candidate) }
+            var auto: List<HookSignatureSpec> = emptyList()
+            if (config.autoImageLoaderHook) {
+                // Cached structural sites are trusted only while their methods still resolve;
+                // a Wallet update that renames classes triggers a fresh dex probe.
+                val cached = bridge.readAutoHooks().filter { AutoHookSites.resolves(classLoader, it) }
+                val structural = if (cached.isNotEmpty()) {
+                    android.util.Log.i("WalletCanvas", "auto probe: reusing ${cached.size} cached site(s)")
+                    cached
+                } else {
+                    val detected = runCatching { AutoHookSites.probe(classLoader) }.getOrElse { t ->
+                        android.util.Log.w("WalletCanvas", "auto probe failed", t)
+                        emptyList()
+                    }
+                    if (detected.isNotEmpty()) bridge.writeAutoHooks(detected)
+                    detected
                 }
-            } else {
-                emptyList()
+                auto = (AutoHookSites.candidates() + structural)
+                    .filterNot { candidate -> manual.any { AutoHookSites.sameSignature(it, candidate) } }
+                    .distinctBy { AutoHookSites.key(it) }
+                if (auto.isNotEmpty()) {
+                    android.util.Log.i("WalletCanvas", "auto probe sites: " + auto.joinToString(", ") { AutoHookSites.key(it) })
+                }
             }
             var configured = 0
             var automatic = 0
             var observers = 0
             var lastError: String? = null
+            val mountedAuto = mutableListOf<HookSignatureSpec>()
 
             for (spec in manual + auto) {
                 val method = findMethod(classLoader, spec)
@@ -51,7 +68,10 @@ object WalletArtHook {
                     }
                     when {
                         spec.replaceMode == "observe" -> observers++
-                        spec.context == "auto" -> automatic++
+                        spec.context == "auto" -> {
+                            automatic++
+                            mountedAuto += spec
+                        }
                         else -> configured++
                     }
                     android.util.Log.i("WalletCanvas", "site hooked: ${spec.className}#${spec.methodName}(${spec.parameterTypes.joinToString(",")}) mode=${spec.replaceMode} ctx=${spec.context}")
@@ -74,9 +94,9 @@ object WalletArtHook {
                     lastError?.let { append("；部分失败：$it") }
                 }
                 observers > 0 ->
-                    "仅挂载 $observers 个观察位点（只记录 URL，不会替换卡面）；请在 M0 探针中填写 hookSignatures，或开启自动探测"
+                    "仅挂载 $observers 个观察位点（只记录 URL，不会替换卡面）；请开启自动探测，或手动填写 hookSignatures"
                 unconfigured ->
-                    "尚未配置卡面入口：请在 M0 探针中填写 hookSignatures，或在设置中开启自动探测（实验）"
+                    "尚未配置卡面入口：请手动填写 hookSignatures，或在设置中开启自动探测"
                 else ->
                     "未找到可用卡面入口：已尝试配置 ${manual.size} 个、自动 ${auto.size} 个" +
                         (lastError?.let { "；$it" } ?: "")
@@ -97,6 +117,7 @@ object WalletArtHook {
                     replaceSites = replaceSites,
                     lastUpdate = System.currentTimeMillis(),
                     message = message,
+                    autoSites = if (config.autoImageLoaderHook) mountedAuto.toList() else emptyList(),
                 )
             }
         } catch (t: Throwable) {
@@ -153,7 +174,7 @@ object WalletArtHook {
             val original = chain.proceed()
             val url = original as? String ?: return original
             val replacement = responder.resolve(url, context)
-            if (replacement != null && spec.context == "auto") {
+            if (replacement != null && AutoHookSites.isBuiltinCandidate(spec)) {
                 captureSuggestion(chain, classLoader, bridge)
             }
             return replacement ?: original
@@ -165,7 +186,7 @@ object WalletArtHook {
                 val replacement = responder.resolve(url, context)
                 if (replacement == null) return chain.proceed()
                 val adapted = adaptArg(candidate, replacement) ?: return chain.proceed()
-                if (spec.context == "auto") captureSuggestion(chain, classLoader, bridge)
+                if (AutoHookSites.isBuiltinCandidate(spec)) captureSuggestion(chain, classLoader, bridge)
                 args[spec.urlArgIndex] = adapted
                 return chain.proceed(args)
             }

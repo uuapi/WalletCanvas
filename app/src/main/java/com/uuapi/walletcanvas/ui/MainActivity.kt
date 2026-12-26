@@ -350,7 +350,7 @@ private fun WalletCanvasRoot(
                     WcGuideStep(
                         index = 2,
                         title = "配置 Hook 位点",
-                        body = "进入「状态 → 配置 Hook 位点」，填写当前 Wallet 版本的卡面 URL 入口；或在「设置 → Hook 位点」开启自动探测图片加载入口（实验）。",
+                        body = "打开一次 Google Wallet，模块会自动探测当前版本的图片加载入口；探测不到时再到「状态 → 配置 Hook 位点」手动补充。",
                     )
                     WcGuideStep(
                         index = 3,

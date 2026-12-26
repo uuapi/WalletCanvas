@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.13
+
+- 自动探测卡面入口（默认开启，~autoImageLoaderHook~ 默认值改为 ~true~，旧配置显式 ~false~ 的保持关闭）：~AutoHookSites.probe()~ 读取 Wallet 进程 APK 的 ~classes*.dex~，按结构筛选同时具备 ~(Object) → 自身~、~(String) → 自身~ 模型 setter 与 ~ImageView~ 参数（strict）或 ~Bitmap~ / ~Drawable~ setter（relaxed）的图片请求构建器，反射确认后对其所有 Object / String setter 挂载 ~arg~ 位点（Object 在前，~context = auto~）。新增纯 Kotlin 最小 DEX 读取器 ~DexClasses.kt~（~apkPaths~ / ~findCandidates~ / ~descriptorToName~），不引入 DexKit、不在代码中固化任何混淆名。
+- 探测缓存：结果写入 ~auto-hooks.json~（带探测算法版本，本轮为 version 2）；每次启动先用 ~AutoHookSites.resolves()~ 校验，Wallet 升级改名或版本不一致时自动重新扫描；Hook 只写 ~auto-hooks.json~，不改 ~config.json~。
+- ~StatusInfo~ 新增 ~autoSites~；~status.json~ 记录本次挂载的自动位点；「设置 → Hook 位点 → 卡面入口位点」顶部新增只读「自动探测」列表，手动位点降级为兜底；UI 文案统一去掉「M0 探针 / 实验」字样。
+- 智能位点推荐限定为内置 Glide / Coil 候选（~AutoHookSites.isBuiltinCandidate~），结构探测位点不再触发无意义的调用栈推荐。
+- 实测（Wallet 26.46.1021153640）：清空手动位点、仅保留 1 张卡片映射后重开 Wallet，日志 ~auto probe: apks=32 strict=1 relaxed=1 sites=3 in 97 ms~、~auto probe candidate: pcm setters=f(Object),i(Object),g(String)~，自动挂载 ~pcm#f(Object)~、~pcm#i(Object)~、~pcm#g(String)~ 三个位点；状态页显示「已挂载 3 个卡面入口（配置 0 · 自动 3，105 ms）」，Krak 卡（MAz 卡面）正常显示 Diagonal 设计。
+- 新增单元测试 ~AutoHookSitesTest~（descriptor 转换、~key~ / ~sameSignature~、~isBuiltinCandidate~）；AndroidManifest / README / 探针指南同步更新。
+
 ## 0.1.12
 
 - UI 重构：全部页面改用 ApkUiKit 组件（`WcPageTitle`、`StyleBottomSheet`、`StyleButton`、`StyleIcon` 等）与品牌渐变 `WcBrandBrush`；新增 `WcPanel` 与共享组件；小组件背景与布局同步更新；内置 Material Symbols 矢量图标（Apache-2.0），移除旧 `ic_wc_*` 图标。

@@ -40,8 +40,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** M0 probe configuration: users supply obfuscated class/method signatures observed in their
- *  Google Wallet build, avoiding hardcoded names that break on every Wallet update. */
+/** Hook site management: automatic detection (structural probe of the installed Wallet build,
+ *  no hand-written obfuscated names) with the M0 manual editor kept as a fallback. */
 @Composable
 fun HookSignatureScreen(
     bridge: BridgeStore,
@@ -50,7 +50,10 @@ fun HookSignatureScreen(
     onDismiss: () -> Unit,
     onRefresh: () -> Unit,
 ) {
-    val loaded by rememberLoaded(Unit) { bridge.readConfig().hookSignatures }
+    val loaded by rememberLoaded(Unit) {
+        val config = bridge.readConfig()
+        Triple(config.hookSignatures, config.autoImageLoaderHook, bridge.readStatus().autoSites)
+    }
     var drafts by remember { mutableStateOf<List<HookSignatureSpec>?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -61,19 +64,76 @@ fun HookSignatureScreen(
     var replaceMode by remember { mutableStateOf("arg") }
     var contextValue by remember { mutableStateOf("") }
     var invalidIndex by remember { mutableStateOf(false) }
-    val items = drafts ?: loaded.orEmpty()
+    val items = drafts ?: loaded?.first.orEmpty()
+    val autoEnabled = loaded?.second ?: true
+    val autoSites = loaded?.third.orEmpty()
 
-    StyleBottomSheet(title = "卡面入口位点 · M0", onDismissRequest = onDismiss) {
+    StyleBottomSheet(title = "卡面入口位点", onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth()) {
             WcHero(
                 eyebrow = "Hook 位点",
-                headline = if (items.isEmpty()) "还没有配置位点" else "已配置 ${items.size} 个入口位点",
-                message = "填写当前 Google Wallet 版本中加载卡面 URL 的类与方法；留空则模块仅记录状态，不改动原卡面。",
-                level = if (items.any { it.enabled }) StatusLevel.OK else StatusLevel.INFO,
+                headline = when {
+                    autoSites.isNotEmpty() -> "自动探测已挂载 ${autoSites.size} 个入口"
+                    items.any { it.enabled } -> "已配置 ${items.count { it.enabled }} 个入口位点"
+                    else -> "等待自动探测"
+                },
+                message = "自动探测会按当前 Wallet 版本的类结构定位图片加载入口，无需填写混淆类名；下方手动位点仅在自动探测不到时作为兜底。",
+                level = if (autoSites.isNotEmpty() || items.any { it.enabled }) StatusLevel.OK else StatusLevel.INFO,
             )
             Spacer(Modifier.height(14.dp))
 
-            SectionHeader("已配置位点")
+            SectionHeader("自动探测")
+            Spacer(Modifier.height(6.dp))
+            when {
+                !autoEnabled -> WcPanel {
+                    Column(Modifier.fillMaxWidth()) {
+                        ApkUiKitText("自动探测已关闭", role = ApkUiTextRole.ActionLabel)
+                        Spacer(Modifier.height(2.dp))
+                        ApkUiKitText("在「设置 → Hook 位点」重新开启后重开 Wallet，模块会自动定位入口。", role = ApkUiTextRole.Note)
+                    }
+                }
+                autoSites.isEmpty() -> WcPanel {
+                    Column(Modifier.fillMaxWidth()) {
+                        ApkUiKitText("尚未探测到入口", role = ApkUiTextRole.ActionLabel)
+                        Spacer(Modifier.height(2.dp))
+                        ApkUiKitText("打开一次 Google Wallet 后，模块会扫描当前安装包的类结构并自动挂载图片加载入口。", role = ApkUiTextRole.Note)
+                    }
+                }
+                else -> WcPanel(contentPadding = PaddingValues(0.dp)) {
+                    autoSites.forEachIndexed { index, item ->
+                        if (index > 0) RowDivider()
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            WcIconBadge(
+                                icon = R.drawable.ic_ui_search,
+                                tint = com.uuapi.apkuikit.theme.statusColor(StatusLevel.OK),
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                ApkUiKitText(
+                                    item.className.substringAfterLast('.'),
+                                    role = ApkUiTextRole.ActionLabel,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                ApkUiKitText(
+                                    "${item.methodName}(${item.parameterTypes.joinToString(",")}) · 自动探测 · 无需手写",
+                                    role = ApkUiTextRole.Note,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+
+            SectionHeader("手动位点（兜底）")
             Spacer(Modifier.height(6.dp))
             if (items.isEmpty()) {
                 WcPanel {

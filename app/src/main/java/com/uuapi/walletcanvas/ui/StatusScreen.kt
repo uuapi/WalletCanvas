@@ -153,9 +153,9 @@ fun LazyListScope.StatusScreen(
             status.state == "active" && status.replaceSites > 0 -> "Hook 已挂载，卡面替换生效中"
             status.state == "active" -> "已挂载 Hook，但没有可替换卡面的入口"
             status.state == "observing" -> "仅挂载了观察位点：只记录 URL，尚未替换卡面"
-            status.state == "unconfigured" -> "尚未配置卡面入口，请在 M0 探针填写位点或开启自动探测"
+            status.state == "unconfigured" -> "尚未配置卡面入口，请开启自动探测或手动填写位点"
             status.state == "loading" -> "正在定位 Wallet 卡面入口"
-            status.state == "failed" -> "未能挂载卡面入口，请检查 M0 位点配置"
+            status.state == "failed" -> "未能挂载卡面入口，请检查卡面入口位点"
             else -> "尚未收到 Hook 进程状态，请打开一次 Google Wallet"
         }
 
@@ -233,10 +233,11 @@ fun LazyListScope.StatusScreen(
                 when {
                     status.replaceSites > 0 ->
                         "已挂载 ${status.replaceSites} 个可替换位点" +
+                            (if (status.autoSites.isNotEmpty()) " · 自动探测 ${status.autoSites.size} 个" else "") +
                             if (status.hookSites > status.replaceSites) " · ${status.hookSites - status.replaceSites} 个观察位点" else ""
                     status.state == "observing" -> "仅挂载观察位点，只记录 URL，不会替换卡面"
-                    status.state == "unconfigured" -> "尚未配置：请在 M0 探针填写 hookSignatures，或开启自动探测"
-                    else -> "M0 探针填写 hookSignatures 后生效"
+                    status.state == "unconfigured" -> "尚未配置：在设置中开启自动探测，或手动填写 hookSignatures"
+                    else -> "打开一次 Google Wallet 后自动探测；也可手动填写"
                 },
             )
             RowDivider()
@@ -307,7 +308,7 @@ fun LazyListScope.StatusScreen(
             SettingsActionRow(
                 icon = R.drawable.ic_ui_code,
                 title = "配置 Hook 位点",
-                summary = "M0 探针：为当前 Wallet 版本填写卡面 URL 入口",
+                summary = "查看自动探测到的位点，或手动补充位点（兜底）",
                 onClick = onOpenHookSettings,
             )
             RowDivider()

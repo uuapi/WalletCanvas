@@ -114,7 +114,7 @@ data class BridgeConfig(
     val cards: Map<String, CardDesign> = emptyMap(),
     val designs: Map<String, DesignSpec> = emptyMap(),
     val autoSkinNewCards: Boolean = false,
-    val autoImageLoaderHook: Boolean = false,
+    val autoImageLoaderHook: Boolean = true,
     val rules: List<SkinRule> = emptyList(),
     val hookSignatures: List<HookSignatureSpec> = emptyList(),
 )
@@ -160,6 +160,8 @@ data class StatusInfo(
     val lastResolve: String = "",
     /** Hook sites suggested from the call stack of auto-detected Glide/Coil loads. */
     val suggestedSites: List<HookSignatureSpec> = emptyList(),
+    /** Image-request setters found by the structural probe for this Wallet build. */
+    val autoSites: List<HookSignatureSpec> = emptyList(),
 )
 
 data class SeenEntry(

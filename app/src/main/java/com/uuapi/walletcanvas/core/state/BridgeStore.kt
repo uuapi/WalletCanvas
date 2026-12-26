@@ -14,6 +14,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+/** Bump when the probe heuristics change so stale auto-hooks.json caches are re-scanned. */
+private const val AUTO_HOOKS_VERSION = 2
+
 private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 
 /** Single implementation of the four-file cross-process bridge (config / seen / status / artworks).
@@ -132,6 +135,28 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
     fun readStatus(): StatusInfo {
         val raw = fs.readText(path("status.json")) ?: return StatusInfo()
         return runCatching { statusFromJson(JSONObject(raw)) }.getOrDefault(StatusInfo())
+    }
+
+    /** Image-request setters discovered by the structural probe; cached so later launches do
+     *  not have to re-read the dex files. Invalidated when the methods no longer resolve. */
+    fun readAutoHooks(): List<HookSignatureSpec> {
+        val raw = fs.readText(path("auto-hooks.json")) ?: return emptyList()
+        return runCatching {
+            val root = JSONObject(raw)
+            if (root.optInt("version") != AUTO_HOOKS_VERSION) return emptyList()
+            val arr = root.optJSONArray("sites") ?: return emptyList()
+            val list = mutableListOf<HookSignatureSpec>()
+            for (i in 0 until arr.length()) list += signatureFromJson(arr.getJSONObject(i))
+            list
+        }.getOrDefault(emptyList())
+    }
+
+    fun writeAutoHooks(sites: List<HookSignatureSpec>): Boolean {
+        val json = JSONObject().apply {
+            put("version", AUTO_HOOKS_VERSION)
+            put("sites", JSONArray().apply { sites.forEach { put(signatureToJson(it)) } })
+        }
+        return fs.writeText(path("auto-hooks.json"), json.toString(2))
     }
 
     fun appendSeen(entry: SeenEntry) {
@@ -294,7 +319,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                 cards = cards,
                 designs = designs,
                 autoSkinNewCards = o.optBoolean("autoSkinNewCards"),
-                autoImageLoaderHook = o.optBoolean("autoImageLoaderHook"),
+                autoImageLoaderHook = o.optBoolean("autoImageLoaderHook", true),
                 rules = rules,
                 hookSignatures = signatures,
             )
@@ -406,12 +431,17 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             put("resolveCount", s.resolveCount); put("hitCount", s.hitCount)
             put("lastResolve", s.lastResolve)
             put("suggestedSites", JSONArray().apply { s.suggestedSites.forEach { put(signatureToJson(it)) } })
+            put("autoSites", JSONArray().apply { s.autoSites.forEach { put(signatureToJson(it)) } })
         }
 
         fun statusFromJson(o: JSONObject): StatusInfo {
             val suggested = mutableListOf<HookSignatureSpec>()
             o.optJSONArray("suggestedSites")?.let { arr ->
                 for (i in 0 until arr.length()) suggested += signatureFromJson(arr.getJSONObject(i))
+            }
+            val autoSites = mutableListOf<HookSignatureSpec>()
+            o.optJSONArray("autoSites")?.let { arr ->
+                for (i in 0 until arr.length()) autoSites += signatureFromJson(arr.getJSONObject(i))
             }
             val hookSites = o.optInt("hookSites")
             // Files written before replaceSites existed: assume every mounted site can replace.
@@ -427,6 +457,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                 hitCount = o.optInt("hitCount"),
                 lastResolve = o.optString("lastResolve"),
                 suggestedSites = suggested,
+                autoSites = autoSites,
             )
         }
 
