@@ -13,12 +13,16 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +60,8 @@ import com.uuapi.apkuikit.StyleButton
 import com.uuapi.apkuikit.ToastHost
 import com.uuapi.apkuikit.isRealTimeBlurAvailable
 import com.uuapi.apkuikit.liquefiableBackdrop
+import com.uuapi.apkuikit.motionDuration
+import com.uuapi.apkuikit.motionEnabled
 import com.uuapi.apkuikit.rememberBottomBarVisibility
 import com.uuapi.apkuikit.rememberGlassLiquidState
 import com.uuapi.apkuikit.rememberToastHostState
@@ -266,17 +273,42 @@ private fun WalletCanvasRoot(
                 .fillMaxSize()
                 .liquefiableBackdrop(if (frosted) liquid else null),
         ) {
+            // Each tab owns a separate page column whose saveable state (including the LazyColumn
+            // scroll position) is kept per tab, so switching tabs no longer resets where you were.
+            val pageStates = rememberSaveableStateHolder()
+            val motion = motionEnabled()
+            val enterMillis = motionDuration(260)
+            val exitMillis = motionDuration(150)
             // Android 15+ enforces edge-to-edge, so the page title would otherwise sit under the
             // status bar clock. Older versions already inset the content and report zero insets.
-            PageColumn(Modifier.fillMaxSize().statusBarsPadding()) {
-                when (tab) {
-                    0 -> StatusScreen(bridge, coordinator, stateStore, revision, ::refresh, toast)
-                    1 -> CardsScreen(cardsUi)
-                    2 -> TimelineScreen(stateStore, revision, ::refresh)
-                    3 -> SettingsScreen(
-                        bridge, coordinator, stateStore, appearancePrefs, revision,
-                        onOpenAppearance = { showAppearance = true }, toast, ::refresh,
-                    )
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    if (!motion) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    } else {
+                        // Incoming page rises a little and fades in over the outgoing one, which
+                        // fades out faster so the two never look muddy.
+                        (fadeIn(tween(enterMillis, easing = FastOutSlowInEasing)) +
+                            slideInVertically(tween(enterMillis, easing = FastOutSlowInEasing)) { it / 18 }) togetherWith
+                            fadeOut(tween(exitMillis))
+                    }.using(SizeTransform(clip = false))
+                },
+                label = "tabPage",
+                modifier = Modifier.fillMaxSize().statusBarsPadding(),
+            ) { page ->
+                pageStates.SaveableStateProvider(page) {
+                    PageColumn(Modifier.fillMaxSize()) {
+                        when (page) {
+                            0 -> StatusScreen(bridge, coordinator, stateStore, revision, ::refresh, toast)
+                            1 -> CardsScreen(cardsUi)
+                            2 -> TimelineScreen(stateStore, revision, ::refresh)
+                            3 -> SettingsScreen(
+                                bridge, coordinator, stateStore, appearancePrefs, revision,
+                                onOpenAppearance = { showAppearance = true }, toast, ::refresh,
+                            )
+                        }
+                    }
                 }
             }
 

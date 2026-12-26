@@ -115,7 +115,7 @@ fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int, onRefres
         grouped.forEach { (dayLabel, dayEvents) ->
             item(key = "timeline-day-$dayLabel") { SectionHeader(dayLabel) }
             items(dayEvents, key = { "timeline-${it.id}-${it.kind.name}" }) { event ->
-                EventCard(event)
+                EventCard(event, modifier = Modifier.wcAnimateItem(this))
             }
         }
     }
@@ -123,7 +123,7 @@ fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int, onRefres
 }
 
 @Composable
-private fun EventCard(event: TimelineEvent) {
+private fun EventCard(event: TimelineEvent, modifier: Modifier = Modifier) {
     val style = styleOf(event.kind)
     val scheme = MaterialTheme.colorScheme
     val tone: Color = when (style.level) {
@@ -131,7 +131,7 @@ private fun EventCard(event: TimelineEvent) {
         StatusLevel.WARN -> statusColor(StatusLevel.WARN)
         else -> scheme.primary
     }
-    GroupCard(Modifier.padding(bottom = 10.dp)) {
+    GroupCard(modifier.padding(bottom = 10.dp)) {
         GroupBlockColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 WcIconBadge(icon = style.icon, tint = tone, size = 38.dp, iconSize = 20.dp)

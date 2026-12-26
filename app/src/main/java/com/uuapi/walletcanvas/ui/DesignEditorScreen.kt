@@ -11,6 +11,9 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -60,6 +63,7 @@ import com.uuapi.apkuikit.StyleSliderRow
 import com.uuapi.apkuikit.StyleSwitch
 import com.uuapi.apkuikit.StyleTextField
 import com.uuapi.apkuikit.ToastHostState
+import com.uuapi.apkuikit.motionDuration
 import com.uuapi.walletcanvas.R
 import com.uuapi.walletcanvas.core.artwork.ArtworkComposer
 import com.uuapi.walletcanvas.core.artwork.DesignCatalog
@@ -399,33 +403,39 @@ fun DesignEditorScreen(
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val image = preview
-                    if (image != null) {
-                        Image(
-                            bitmap = image,
-                            contentDescription = "卡面预览",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
-                        )
-                    } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            WcSpinner(size = 26, color = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.height(6.dp))
-                            ApkUiKitText("正在生成预览…", role = ApkUiTextRole.Note)
+                    // Old and new frames crossfade so dragging a slider reads as a smooth change
+                    // instead of a slideshow of previews.
+                    Crossfade(
+                        targetState = preview,
+                        animationSpec = tween(durationMillis = motionDuration(240), easing = FastOutSlowInEasing),
+                        label = "editorPreview",
+                        modifier = Modifier.fillMaxSize(),
+                    ) { frame ->
+                        if (frame != null) {
+                            Image(
+                                bitmap = frame,
+                                contentDescription = "卡面预览",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                            )
+                        } else {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    WcSpinner(size = 26, color = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.height(6.dp))
+                                    ApkUiKitText("正在生成预览…", role = ApkUiTextRole.Note)
+                                }
+                            }
                         }
                     }
-                    Box(
-                        Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(50))
-                            .background(Color.Black.copy(alpha = 0.42f)).padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        WcHeroTag(
-                            when {
-                                showOriginal && originalPath != null -> "原图对比"
-                                photoPath != null -> "照片底图"
-                                else -> "模板 · ${DesignCatalog.label(templateId)}"
-                            },
-                        )
-                    }
+                    WcPreviewTag(
+                        text = when {
+                            showOriginal && originalPath != null -> "原图对比"
+                            photoPath != null -> "照片底图"
+                            else -> "模板 · ${DesignCatalog.label(templateId)}"
+                        },
+                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                    )
                 }
             }
             Spacer(Modifier.height(10.dp))

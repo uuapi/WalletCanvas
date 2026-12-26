@@ -325,7 +325,8 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
         val visible = filterCards(snap, ui.query, ui.filter, ui.selectedTag)
         // One lazy item per card: with many recognised URLs only on-screen rows are composed.
         items(visible, key = { it.sha256 }) { entry ->
-            Column(Modifier.padding(bottom = 10.dp)) {
+            // Rows slide into place when search / filter / tag changes narrow or widen the list.
+            Column(Modifier.wcAnimateItem(this).padding(bottom = 10.dp)) {
                 CardEntry(ui = ui, config = snap.config, entry = entry)
             }
         }

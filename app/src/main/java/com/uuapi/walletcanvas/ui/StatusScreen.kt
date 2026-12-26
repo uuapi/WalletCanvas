@@ -3,6 +3,14 @@ package com.uuapi.walletcanvas.ui
 import com.uuapi.walletcanvas.R
 
 import android.content.Intent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,10 +47,13 @@ import androidx.compose.ui.unit.dp
 import com.uuapi.apkuikit.ApkUiKitText
 import com.uuapi.apkuikit.ApkUiTextRole
 import com.uuapi.apkuikit.GroupCard
+import com.uuapi.apkuikit.MorphDigits
 import com.uuapi.apkuikit.RowDivider
 import com.uuapi.apkuikit.SectionHeader
 import com.uuapi.apkuikit.SettingsActionRow
 import com.uuapi.apkuikit.ToastHostState
+import com.uuapi.apkuikit.motionDuration
+import com.uuapi.apkuikit.motionEnabled
 import com.uuapi.apkuikit.theme.StatusLevel
 import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.BridgeConfig
@@ -403,7 +415,11 @@ private fun HeroStat(value: String, label: String) {
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(value, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Color.White)
+        MorphDigits(
+            value = value,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+        )
         Spacer(Modifier.width(5.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.86f))
     }
@@ -413,6 +429,31 @@ private fun HeroStat(value: String, label: String) {
 @Composable
 private fun HitSparkline(samples: List<HitSample>) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val motion = motionEnabled()
+    // Entry animation: the curve grows up from the baseline while its dots pop in. Snaps
+    // straight to the final frame when motion is reduced.
+    val reveal = remember { Animatable(1f) }
+    val revealMillis = motionDuration(760)
+    LaunchedEffect(samples, motion, revealMillis) {
+        if (motion) {
+            reveal.snapTo(0f)
+            reveal.animateTo(1f, tween(durationMillis = revealMillis, easing = FastOutSlowInEasing))
+        } else {
+            reveal.snapTo(1f)
+        }
+    }
+    val pulse = if (motion) {
+        val transition = rememberInfiniteTransition(label = "sparkline")
+        val p by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart),
+            label = "latestPulse",
+        )
+        p
+    } else {
+        1f
+    }
     Canvas(Modifier.fillMaxWidth().height(92.dp)) {
         val ratios = samples.map { s ->
             if (s.resolve > 0) (s.hit.toFloat() / s.resolve).coerceIn(0f, 1f) else 0f
@@ -423,39 +464,60 @@ private fun HitSparkline(samples: List<HitSample>) {
         val bottom = h - 2f
         drawLine(gridColor, Offset(0f, bottom), Offset(w, bottom), strokeWidth = 1.5f)
         drawLine(gridColor.copy(alpha = 0.5f), Offset(0f, top), Offset(w, top), strokeWidth = 1f)
+        drawLine(gridColor.copy(alpha = 0.28f), Offset(0f, (top + bottom) / 2f), Offset(w, (top + bottom) / 2f), strokeWidth = 1f)
         if (ratios.size < 2) return@Canvas
+        val progress = reveal.value
+        val grow = 0.55f + 0.45f * progress
         val stepX = w / (ratios.size - 1)
+        val points = ratios.mapIndexed { index, ratio ->
+            Offset(index * stepX, bottom - ratio * (bottom - top) * grow)
+        }
+        fun yAt(v: Float): Float = v.coerceIn(top, bottom)
+        // Smooth cubic curve through every sample (Catmull-Rom style control points), clamped
+        // inside the plot so overshoot never dips below the baseline.
         val line = Path()
         val area = Path()
-        ratios.forEachIndexed { index, ratio ->
-            val x = index * stepX
-            val y = bottom - ratio * (bottom - top)
-            if (index == 0) {
-                line.moveTo(x, y)
-                area.moveTo(x, bottom)
-                area.lineTo(x, y)
+        points.forEachIndexed { i, pt ->
+            if (i == 0) {
+                line.moveTo(pt.x, pt.y)
+                area.moveTo(pt.x, bottom)
+                area.lineTo(pt.x, pt.y)
             } else {
-                line.lineTo(x, y)
-                area.lineTo(x, y)
+                val prev = points[i - 1]
+                val prev2 = points.getOrElse(i - 2) { prev }
+                val next = points.getOrElse(i + 1) { pt }
+                val c1x = prev.x + (pt.x - prev2.x) / 6f
+                val c1y = yAt(prev.y + (pt.y - prev2.y) / 6f)
+                val c2x = pt.x - (next.x - prev.x) / 6f
+                val c2y = yAt(pt.y - (next.y - prev.y) / 6f)
+                line.cubicTo(c1x, c1y, c2x, c2y, pt.x, pt.y)
+                area.cubicTo(c1x, c1y, c2x, c2y, pt.x, pt.y)
             }
         }
-        area.lineTo(w, bottom)
+        area.lineTo(points.last().x, bottom)
         area.close()
         val brush = Brush.horizontalGradient(listOf(WcBrandViolet, WcBrandBlue, WcBrandCyan))
         drawPath(
             path = area,
             brush = Brush.verticalGradient(
-                colors = listOf(WcBrandBlue.copy(alpha = 0.30f), WcBrandCyan.copy(alpha = 0.02f)),
+                colors = listOf(WcBrandBlue.copy(alpha = 0.30f * progress), WcBrandCyan.copy(alpha = 0.02f * progress)),
                 startY = top,
                 endY = bottom,
             ),
         )
-        drawPath(path = line, brush = brush, style = Stroke(width = 3.2f, cap = StrokeCap.Round))
-        ratios.forEachIndexed { index, ratio ->
-            val x = index * stepX
-            val y = bottom - ratio * (bottom - top)
-            drawCircle(Color.White, radius = 4.4f, center = Offset(x, y))
-            drawCircle(WcBrandBlue, radius = 3.0f, center = Offset(x, y))
+        drawPath(
+            path = line,
+            brush = brush,
+            alpha = progress,
+            style = Stroke(width = 3.2f, cap = StrokeCap.Round),
+        )
+        points.forEachIndexed { index, pt ->
+            val latest = index == points.lastIndex
+            if (latest && pulse < 1f) {
+                drawCircle(WcBrandBlue.copy(alpha = 0.35f * (1f - pulse)), radius = 4.4f + 8f * pulse, center = pt)
+            }
+            drawCircle(Color.White, radius = 4.4f * progress, center = pt)
+            drawCircle(if (latest) WcBrandViolet else WcBrandBlue, radius = 3.0f * progress, center = pt)
         }
     }
 }

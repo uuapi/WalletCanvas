@@ -25,6 +25,7 @@ import com.uuapi.walletcanvas.core.model.MosaicRect
 import java.io.File
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** Pure resampler with Lanczos3 kernel for crisp downscaling of large photos. */
@@ -94,7 +95,7 @@ object ArtworkComposer {
     /** Shared entry for the coordinator and the in-app editor preview: spec (+ card key for the
      *  accent mark) in, card bitmap out. When the spec keeps the original card art, the original
      *  bitmap is used both as alpha mask (rounded corners) and as the top badge overlay. */
-    fun composeCard(spec: DesignSpec, cardKey: String? = null): Bitmap {
+    fun composeCard(spec: DesignSpec, cardKey: String? = null, targetWidth: Int? = null): Bitmap {
         val original = spec.originalPath?.let { path ->
             runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
         }
@@ -106,6 +107,7 @@ object ArtworkComposer {
             original = original,
             badgeOverlay = badge,
             accentSeed = if (spec.accentFromCard) cardKey else null,
+            targetWidth = targetWidth,
             namePainter = { canvas, rect ->
                 if (spec.showCardName && spec.cardName.isNotBlank()) {
                     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -130,10 +132,16 @@ object ArtworkComposer {
         original: Bitmap?,
         badgeOverlay: Bitmap? = null,
         accentSeed: String? = null,
+        targetWidth: Int? = null,
         namePainter: (Canvas, Rect) -> Unit = { _, _ -> },
     ): Bitmap {
-        val w = original?.width?.times(2) ?: DEFAULT_WIDTH
-        val h = original?.height?.times(2) ?: DEFAULT_HEIGHT
+        val fullW = original?.width?.times(2) ?: DEFAULT_WIDTH
+        val fullH = original?.height?.times(2) ?: DEFAULT_HEIGHT
+        // Small previews compose straight at their target size instead of building a full-size
+        // card and downscaling it afterwards; every dimension below is proportional to w / h.
+        val factor = if (targetWidth != null && targetWidth in 1 until fullW) targetWidth.toFloat() / fullW else 1f
+        val w = if (factor < 1f) (fullW * factor).roundToInt().coerceAtLeast(1) else fullW
+        val h = if (factor < 1f) (fullH * factor).roundToInt().coerceAtLeast(1) else fullH
         val base = loadBase(spec, w, h)
         val out = createBitmap(w, h)
         val canvas = Canvas(out)
@@ -186,6 +194,14 @@ object ArtworkComposer {
             canvas.drawBitmap(badgeOverlay, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         }
         if (spec.showCardName && spec.cardName.isNotBlank()) {
+            // Bottom shade behind the card name keeps white text readable on bright artwork.
+            val scrim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, h * 0.6f, 0f, h.toFloat(),
+                    Color.TRANSPARENT, 0x73000000, Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(0f, h * 0.6f, w.toFloat(), h.toFloat(), scrim)
             namePainter(canvas, Rect(0, 0, w, h))
         }
         if (accentSeed != null) {
@@ -366,12 +382,29 @@ object ArtworkComposer {
             .digest(seed.toByteArray(Charsets.UTF_8))
         val hue = ((digest[0].toInt() and 0xFF) * 360f) / 256f
         val color = Color.HSVToColor(floatArrayOf(hue, 0.62f, 0.96f))
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
         val left = w * 0.76f
         val top = h * 0.075f
         val right = w * 0.94f
         val bottom = h * 0.145f
+        // Lit from the top-left: the pill fades from its base hue to a lighter tint.
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(left, top, right, bottom, color, blendColor(color, Color.WHITE, 0.38f), Shader.TileMode.CLAMP)
+        }
         canvas.drawRoundRect(RectF(left, top, right, bottom), (bottom - top) / 2f, (bottom - top) / 2f, paint)
+        val glint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = Color.argb(120, 255, 255, 255)
+        }
+        canvas.drawCircle(left + (bottom - top) * 0.95f, top + (bottom - top) * 0.38f, (bottom - top) * 0.14f, glint)
+    }
+
+    private fun blendColor(from: Int, to: Int, fraction: Float): Int {
+        val f = fraction.coerceIn(0f, 1f)
+        fun ch(shift: Int): Int {
+            val a = (from ushr shift) and 0xFF
+            val b = (to ushr shift) and 0xFF
+            return (a + (b - a) * f).roundToInt().coerceIn(0, 255)
+        }
+        return Color.argb(ch(24), ch(16), ch(8), ch(0))
     }
 }
 
@@ -412,8 +445,64 @@ object DesignCatalog {
             shader = LinearGradient(cx - dx, cy - dy, cx + dx, cy + dy, start, end, Shader.TileMode.CLAMP)
         }
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+        finish(c, w, h)
         return bmp
     }
+
+    /**
+     * Shared lighting pass applied to every built-in template: soft light from the top-left, a
+     * faint diagonal sheen and a gentle vignette toward the edges. Purely deterministic (no
+     * random state, no time) so hook-side and preview renders stay pixel-identical.
+     */
+    private fun finish(c: Canvas, w: Int, h: Int) {
+        val light = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                w * 0.08f, -h * 0.05f, w * 0.85f,
+                intArrayOf(Color.argb(62, 255, 255, 255), Color.argb(0, 255, 255, 255)),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), light)
+
+        val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, w.toFloat(), h.toFloat(),
+                intArrayOf(Color.argb(30, 255, 255, 255), Color.argb(0, 255, 255, 255), Color.argb(0, 255, 255, 255), Color.argb(14, 255, 255, 255)),
+                floatArrayOf(0f, 0.32f, 0.72f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), sheen)
+
+        val vignette = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                w * 0.5f, h * 0.46f, max(w, h) * 0.78f,
+                intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(88, 0, 0, 0)),
+                floatArrayOf(0f, 0.58f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), vignette)
+    }
+
+    /** One smooth sine-like wave built from alternating quadratic arcs across the full width. */
+    private fun wavePath(w: Int, h: Int, baseY: Float, amplitude: Float, cycles: Float, phase: Float): Path {
+        val path = Path()
+        val halfPeriod = w / (cycles * 2f)
+        var x = -halfPeriod * (0.25f + phase)
+        var up = true
+        path.moveTo(x, baseY)
+        while (x < w + halfPeriod) {
+            val dir = if (up) -1f else 1f
+            path.quadTo(x + halfPeriod / 2f, baseY + dir * amplitude * 4f / 3f, x + halfPeriod, baseY)
+            x += halfPeriod
+            up = !up
+        }
+        return path
+    }
+
+    private fun argb(color: Int, alpha: Int): Int = Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
 
     fun render(templateId: String, w: Int, h: Int): Bitmap {
         val id = resolve(templateId)
@@ -442,96 +531,233 @@ object DesignCatalog {
         val overlay = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colors[2] }
         when (id) {
             "stripe" -> {
-                overlay.alpha = 26
+                overlay.style = Paint.Style.STROKE
                 overlay.strokeWidth = h * 0.035f
                 var x = -h.toFloat()
+                var index = 0
                 while (x < w + h) {
+                    // Every third stripe catches more light, so the pattern reads as ribbed satin.
+                    overlay.alpha = if (index % 3 == 1) 54 else 24
                     c.drawLine(x, h.toFloat(), x + h, 0f, overlay)
                     x += h * 0.16f
+                    index++
                 }
+                // Soft glow swath across the stripes.
+                val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        w * 0.08f, h.toFloat(), w * 0.86f, 0f,
+                        intArrayOf(Color.TRANSPARENT, Color.argb(52, 255, 255, 255), Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), glow)
             }
             "dots" -> {
-                overlay.alpha = 34
                 val step = w / 14f
+                var row = 0
                 var y = step / 2
                 while (y < h) {
-                    var x = step / 2
+                    // Odd rows are offset half a step, and dots shrink and fade toward the
+                    // bottom-right like a printed halftone field.
+                    var x = step / 2 + if (row % 2 == 1) step / 2 else 0f
+                    while (x < w + step) {
+                        val t = ((x / w) * 0.45f + (y / h) * 0.55f).coerceIn(0f, 1f)
+                        overlay.alpha = (62 * (1f - 0.6f * t)).toInt().coerceAtLeast(14)
+                        c.drawCircle(x, y, h * (0.016f - 0.007f * t), overlay)
+                        x += step
+                    }
+                    y += step * 0.9f
+                    row++
+                }
+            }
+            "grid" -> {
+                val step = w / 12f
+                val lineWidth = h * 0.004f
+                // Vertical lines fade top → bottom, horizontal lines fade left → right, and small
+                // bright nodes mark every crossing so the grid looks lit from one corner.
+                val vertical = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = lineWidth
+                    shader = LinearGradient(
+                        0f, 0f, 0f, h.toFloat(),
+                        argb(colors[2], 74), argb(colors[2], 10), Shader.TileMode.CLAMP,
+                    )
+                }
+                var x = step
+                while (x < w) { c.drawLine(x, 0f, x, h.toFloat(), vertical); x += step }
+                val horizontal = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = lineWidth
+                    shader = LinearGradient(
+                        0f, 0f, w.toFloat(), 0f,
+                        argb(colors[2], 10), argb(colors[2], 66), Shader.TileMode.CLAMP,
+                    )
+                }
+                var y = step
+                while (y < h) { c.drawLine(0f, y, w.toFloat(), y, horizontal); y += step }
+                y = step
+                while (y < h) {
+                    x = step
                     while (x < w) {
-                        c.drawCircle(x, y, h * 0.012f, overlay)
+                        val t = ((x / w) + (y / h)) / 2f
+                        overlay.alpha = (70 * (1f - 0.72f * t)).toInt().coerceAtLeast(14)
+                        c.drawCircle(x, y, h * 0.0075f, overlay)
                         x += step
                     }
                     y += step
                 }
             }
-            "grid" -> {
-                overlay.alpha = 22
-                overlay.strokeWidth = h * 0.004f
-                val step = w / 12f
-                var x = step
-                while (x < w) { c.drawLine(x, 0f, x, h.toFloat(), overlay); x += step }
-                var y = step
-                while (y < h) { c.drawLine(0f, y, w.toFloat(), y, overlay); y += step }
-            }
             "wave" -> {
-                overlay.alpha = 30
-                overlay.style = Paint.Style.STROKE
-                overlay.strokeWidth = h * 0.02f
-                for (i in 0 until 4) {
-                    val path = Path()
-                    val baseY = h * (0.35f + i * 0.16f)
-                    path.moveTo(0f, baseY)
-                    var x = 0f
-                    while (x < w) {
-                        val next = x + w / 8f
-                        path.quadTo(x + w / 16f, baseY - h * 0.08f, next, baseY)
-                        x = next
+                // Two translucent filled swells give the field depth behind the crest lines.
+                val swells = listOf(
+                    WaveSwell(0.74f, 0.10f, 1.15f, 0.10f, colors[2], 34),
+                    WaveSwell(0.86f, 0.075f, 1.45f, 0.45f, Color.WHITE, 18),
+                )
+                swells.forEach { swell ->
+                    val crest = wavePath(w, h, h * swell.base, h * swell.amp, swell.cycles, swell.phase)
+                    val fill = Path(crest).apply {
+                        lineTo((w + h).toFloat(), h.toFloat())
+                        lineTo(-h.toFloat(), h.toFloat())
+                        close()
                     }
-                    c.drawPath(path, overlay)
+                    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = swell.color
+                        alpha = swell.alpha
+                    }
+                    c.drawPath(fill, fillPaint)
+                }
+                overlay.style = Paint.Style.STROKE
+                overlay.strokeCap = Paint.Cap.ROUND
+                val crests = listOf(
+                    WaveSwell(0.34f, 0.055f, 0.85f, 0.00f, colors[2], 72),
+                    WaveSwell(0.46f, 0.070f, 1.00f, 0.20f, colors[2], 48),
+                    WaveSwell(0.58f, 0.060f, 1.20f, 0.40f, colors[2], 34),
+                    WaveSwell(0.70f, 0.050f, 1.40f, 0.10f, Color.WHITE, 40),
+                )
+                crests.forEachIndexed { index, crest ->
+                    overlay.alpha = crest.alpha
+                    overlay.strokeWidth = h * (0.008f + crest.alpha * 0.00022f)
+                    c.drawPath(wavePath(w, h, h * crest.base, h * crest.amp, crest.cycles, crest.phase), overlay)
                 }
             }
             "diagonal" -> {
-                overlay.alpha = 46
-                val path = Path().apply {
+                // Translucent shadow band just left of the cut gives the plane some depth.
+                val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = argb(colors[0], 84) }
+                val wedge = Path().apply {
+                    moveTo(w * 0.55f, 0f)
+                    lineTo(w * 0.43f, 0f)
+                    lineTo(w * 0.08f, h.toFloat())
+                    lineTo(w * 0.2f, h.toFloat())
+                    close()
+                }
+                c.drawPath(wedge, shade)
+                // Main lit plane.
+                overlay.alpha = 52
+                val plane = Path().apply {
                     moveTo(w * 0.55f, 0f)
                     lineTo(w.toFloat(), 0f)
                     lineTo(w.toFloat(), h.toFloat())
                     lineTo(w * 0.2f, h.toFloat())
                     close()
                 }
-                c.drawPath(path, overlay)
+                c.drawPath(plane, overlay)
+                // Hot edge along the cut.
+                val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeCap = Paint.Cap.ROUND
+                    strokeWidth = h * 0.012f
+                    shader = LinearGradient(
+                        w * 0.55f, 0f, w * 0.2f, h.toFloat(),
+                        Color.argb(150, 255, 255, 255), Color.argb(30, 255, 255, 255), Shader.TileMode.CLAMP,
+                    )
+                }
+                c.drawLine(w * 0.55f, 0f, w * 0.2f, h.toFloat(), edge)
+                // Second, thinner line echoing the cut further right.
+                val echo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = h * 0.005f
+                    color = argb(colors[2], 90)
+                }
+                c.drawLine(w * 0.62f, 0f, w * 0.27f, h.toFloat(), echo)
             }
             "mesh" -> {
                 val spots = listOf(
-                    Triple(w * 0.2f, h * 0.25f, colors[2]),
-                    Triple(w * 0.8f, h * 0.7f, colors[0]),
-                    Triple(w * 0.55f, h * 0.15f, colors[1]),
+                    MeshSpot(0.20f, 0.24f, 0.44f, colors[2], 132),
+                    MeshSpot(0.82f, 0.72f, 0.48f, colors[0], 128),
+                    MeshSpot(0.56f, 0.12f, 0.34f, colors[1], 116),
+                    MeshSpot(0.10f, 0.86f, 0.30f, colors[1], 96),
+                    MeshSpot(0.94f, 0.22f, 0.26f, Color.WHITE, 56),
+                    MeshSpot(0.42f, 0.58f, 0.22f, Color.WHITE, 40),
                 )
-                spots.forEach { (cx, cy, color) ->
-                    val soft = Color.argb(120, Color.red(color), Color.green(color), Color.blue(color))
+                spots.forEach { spot ->
+                    val cx = w * spot.x
+                    val cy = h * spot.y
+                    val radius = w * spot.radius
+                    val soft = argb(spot.color, spot.alpha)
                     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        shader = RadialGradient(cx, cy, w * 0.45f, soft, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                        shader = RadialGradient(
+                            cx, cy, radius,
+                            intArrayOf(soft, argb(spot.color, spot.alpha / 3), Color.TRANSPARENT),
+                            floatArrayOf(0f, 0.55f, 1f),
+                            Shader.TileMode.CLAMP,
+                        )
                     }
-                    c.drawCircle(cx, cy, w * 0.45f, p)
+                    c.drawCircle(cx, cy, radius, p)
                 }
             }
             "carbon" -> {
+                // Fine two-pass weave: crossing diagonals alternate alpha so the cloth reads as
+                // woven rather than as a flat hatch.
+                val step = w / 34f
                 val light = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = colors[2]
-                    alpha = 34
+                    style = Paint.Style.STROKE
+                    strokeWidth = h * 0.009f
+                    strokeCap = Paint.Cap.ROUND
+                }
+                val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = colors[0]
+                    style = Paint.Style.STROKE
                     strokeWidth = h * 0.012f
                 }
-                val step = w / 26f
                 var x = -h.toFloat()
+                var index = 0
                 while (x < w + h) {
+                    shade.alpha = 90
+                    c.drawLine(x + step * 0.5f, 0f, x + step * 0.5f + h * 0.6f, h.toFloat(), shade)
+                    light.alpha = if (index % 2 == 0) 46 else 22
                     c.drawLine(x, 0f, x + h * 0.6f, h.toFloat(), light)
+                    light.alpha = if (index % 2 == 0) 22 else 46
                     c.drawLine(x + h * 0.6f, 0f, x, h.toFloat(), light)
                     x += step
+                    index++
                 }
+                // Satin band across the weave.
+                val band = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, 0f, w.toFloat(), h.toFloat(),
+                        intArrayOf(Color.TRANSPARENT, Color.argb(34, 255, 255, 255), Color.TRANSPARENT, Color.argb(18, 255, 255, 255)),
+                        floatArrayOf(0f, 0.36f, 0.62f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), band)
             }
             "noise" -> {
                 val random = java.util.Random(0x5EEDL)
+                // Coarse soft specks first, then fine film grain on top; the fixed seed keeps the
+                // output identical between preview and hook renders.
+                val coarse = Paint(Paint.ANTI_ALIAS_FLAG)
+                for (i in 0 until 240) {
+                    val gx = random.nextFloat() * w
+                    val gy = random.nextFloat() * h
+                    coarse.color = if (random.nextBoolean()) Color.WHITE else Color.BLACK
+                    coarse.alpha = 8 + random.nextInt(16)
+                    c.drawCircle(gx, gy, h * (0.006f + random.nextFloat() * 0.010f), coarse)
+                }
                 val grain = Paint(Paint.ANTI_ALIAS_FLAG)
-                for (i in 0 until 1400) {
+                for (i in 0 until 1500) {
                     val gx = random.nextFloat() * w
                     val gy = random.nextFloat() * h
                     val bright = random.nextBoolean()
@@ -541,26 +767,65 @@ object DesignCatalog {
                 }
             }
             "prism" -> {
+                // Refracting light bands: each band fades from a bright leading edge to its tail
+                // and carries a thin highlight line along that edge.
                 val bands = listOf(
-                    colors[2] to 0.14f,
-                    Color.argb(90, 34, 211, 238) to 0.1f,
-                    Color.argb(80, 250, 204, 21) to 0.08f,
+                    Band(colors[2], 0.16f, 132),
+                    Band(Color.rgb(34, 211, 238), 0.11f, 108),
+                    Band(Color.rgb(250, 204, 21), 0.085f, 96),
+                    Band(Color.WHITE, 0.032f, 72),
                 )
-                var offset = w * 0.05f
-                bands.forEach { (color, widthFraction) ->
-                    val band = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+                var offset = w * 0.02f
+                val skew = h * 0.42f
+                val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(96, 255, 255, 255)
+                    style = Paint.Style.STROKE
+                    strokeWidth = h * 0.006f
+                }
+                bands.forEach { band ->
                     val path = Path().apply {
                         moveTo(offset, 0f)
-                        lineTo(offset + w * widthFraction, 0f)
-                        lineTo(offset + w * widthFraction - h * 0.5f, h.toFloat())
-                        lineTo(offset - h * 0.5f, h.toFloat())
+                        lineTo(offset + w * band.width, 0f)
+                        lineTo(offset + w * band.width - skew, h.toFloat())
+                        lineTo(offset - skew, h.toFloat())
                         close()
                     }
-                    c.drawPath(path, band)
-                    offset += w * widthFraction * 1.6f
+                    val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            offset, 0f, offset - skew, h.toFloat(),
+                            argb(band.color, band.alpha), argb(band.color, band.alpha / 3), Shader.TileMode.CLAMP,
+                        )
+                    }
+                    c.drawPath(path, bandPaint)
+                    c.drawLine(offset, 0f, offset - skew, h.toFloat(), edge)
+                    offset += w * band.width * 1.5f
                 }
             }
         }
+        finish(c, w, h)
         return bmp
     }
+
+    private data class Band(
+        val color: Int,
+        val width: Float,
+        val alpha: Int,
+    )
+
+    private data class WaveSwell(
+        val base: Float,
+        val amp: Float,
+        val cycles: Float,
+        val phase: Float,
+        val color: Int,
+        val alpha: Int,
+    )
+
+    private data class MeshSpot(
+        val x: Float,
+        val y: Float,
+        val radius: Float,
+        val color: Int,
+        val alpha: Int,
+    )
 }

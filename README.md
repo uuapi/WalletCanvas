@@ -197,18 +197,18 @@ flowchart TB
 
 ### 图像合成管线
 
-`ArtworkComposer.compose(spec, original, badgeOverlay, namePainter)` 是预览与输出共用的唯一合成函数：
+`ArtworkComposer.compose(spec, original, badgeOverlay, accentSeed, targetWidth, namePainter)` 是预览与输出共用的唯一合成函数（`targetWidth` 供缩略图按目标宽度直接合成，无需先出全尺寸图再缩小）：
 
 | 阶段 | 实现 |
 |---|---|
 | 底图 | 有 `sourcePath` 时解码本地图片并用 `Lanczos3Resampler`（3-lobe）缩放到目标尺寸；否则由 `DesignCatalog` 按模板程序化绘制 |
 | 色调 | `brightness`（0.2–2.0）与 `shade`（0–0.75）通过 `ColorMatrixColorFilter` 应用 |
 | 图层 | 按 `LayerSpec` 的 `x / y / scale / alpha / visible` 绘制（当前为占位圆角块，真实素材图层在 M1 接入） |
-| 徽标与卡名 | `preserveOriginalBadge` 且有 `badgeOverlay` 时叠回原徽标；`showCardName` 时由 `namePainter` 绘制卡名 |
+| 徽标与卡名 | `preserveOriginalBadge` 且有 `badgeOverlay` 时叠回原徽标；`showCardName` 时先在底部叠一层渐隐暗角保证白字可读，再由 `namePainter` 绘制卡名；`accentFromCard` 时的色标为渐变胶囊并带高光点 |
 | 遮罩 | 传入 `original` 时以 `DST_IN` 应用原卡 alpha mask，保留圆角与透明区（合成器已支持，App 编译路径在 M1 传入原卡位图） |
 | 输出 | 默认 `1032 × 812`；传入原图时为原图 2× 尺寸；PNG 无损写入 `artworks/` |
 
-内置设计 10 套：`gradient`、`stripe`、`dots`、`grid`、`wave`、`diagonal`、`mesh`、`carbon`、`noise`、`prism`，由 `DesignCatalog` 程序化渲染，不依赖外部素材（已移除原 Zeta 风格的 6 套内置渐变）。
+内置设计 10 套：`gradient`、`stripe`、`dots`、`grid`、`wave`、`diagonal`、`mesh`、`carbon`、`noise`、`prism`，由 `DesignCatalog` 程序化渲染，不依赖外部素材（已移除原 Zeta 风格的 6 套内置渐变）。每套模板最后都会经过同一道 `finish` 光照收尾（左上柔光、斜向光泽、边缘暗角，自定义双色渐变同样适用）；所有随机量使用固定种子，程序化渲染保持确定性，Wallet 侧与 App 内预览输出一致。
 
 ### 四文件跨进程桥
 
@@ -241,10 +241,12 @@ App 与 Wallet 之间不通过 Binder 或广播通信，只通过 Wallet 私有�
 
 Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / 卡片 / 时间线 / 设置**；底栏为悬浮胶囊 `FloatingCapsuleBar`，支持实时模糊的设备可开启磨砂玻璃效果。
 
+**界面动效**：全部动效统一遵循系统「移除动画」与 ApkUiKit `motionEnabled()` / `motionDuration()`，关闭后直接瞬切。页签切换用 `AnimatedContent`（新页上移淡入 260ms、旧页淡出 150ms），每个页签各有独立的 `PageColumn` 与 `SaveableStateProvider`，切回时保留原滚动位置；卡片与时间线列表项通过 `animateItem` 在搜索 / 筛选变化时平滑增删移动；`WcCardArt` 换图与编辑器预览在旧帧、新帧之间 `Crossfade`，加载占位为流光骨架（`SkeletonBlock`）；`WcHero` 同心圆缓慢漂移并有一道斜向高光扫过、底部加暗角，`WcHeroTag` 圆点带呼吸光环；`WcMetricTile` 与 `HeroStat` 的数值用 `MorphDigits` 逐位滑动；`WcTemplateTile` 按压缩放回弹，选中态底色、描边宽度与文字色平滑过渡。
+
 | 页面 | 内容 |
 |---|---|
-| **状态** | 标题与「重新检测」；`AuroraBackground` 极光结论卡（`StatusTag` + 结论 + 最近一次 `status.message`，Wallet 更新且位点失效时顶部告警）；2×2 指标瓦片（ROOT / 卡面入口（已就绪 / 待处理）/ 已换肤卡片 / 已识别卡面（按 `sha256` 去重），指标与检查项由一次 `su` 批量读回的界面快照驱动）；「检查项」`GroupCard`（Root 权限 / LSPosed 模块 / 卡面入口 / 替换统计（已检查 / 已替换次数与最近替换 URL）/ Wallet 版本）；「替换趋势」迷你折线图；「反馈」`GroupCard`（记录 / 分享 / 复制诊断报告、最近状态更新、重启 Wallet、清空已识别记录、一键修复） |
-| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计（先选模板与槽位）、一键隐私素卡；已识别卡片区含 **`StyleSearchField` 搜索**（卡名、标签或卡面地址）、**`SegmentedTabs` 状态筛选**（全部 / 已换肤 / 原图）与 **`StyleChip` 标签筛选行**；卡片列表（类型标签、`sha256` 前 12 位、`context`、`#标签`、已隐藏 / 轮换标记、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 回退 / 还原」；未套用设计的卡片不再显示占位图标，而是通过 `OriginalArt` 从该卡的原卡面 URL 下载缩略图并缓存在 App 私有 `cacheDir/originals/`，失败时回退占位图）；`StyleBottomSheet` 含推荐模板、单卡隐藏开关、槽位选择、10 套模板网格、素材库入口、自定义设计入口、标签与多设计轮换 |
+| **状态** | 标题与「重新检测」；`WcHero` 品牌渐变结论卡（`WcHeroTag` + 结论 + 说明文案 + 检查 / 替换 / 卡面入口胶囊统计，Wallet 更新且卡面入口失效时顶部告警）；2×2 指标瓦片（`WcMetricTile`，数值随统计变化逐位滑动：ROOT / 卡面入口（已就绪 / 待处理）/ 已换肤卡片 / 已识别卡面（按 `sha256` 去重），指标与检查项由一次 `su` 批量读回的界面快照驱动）；「检查项」`GroupCard`（Root 权限 / LSPosed 模块 / 卡面入口 / 替换统计（已检查 / 已替换次数与最近替换 URL）/ Wallet 版本）；「替换趋势」平滑折线图（入场生长动画、最新采样点脉冲）；「反馈」`GroupCard`（记录 / 分享 / 复制诊断报告、最近状态更新、重启 Wallet、清空已识别记录、一键修复） |
+| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计（先选模板与槽位）、一键隐私素卡；已识别卡片区含 **`StyleSearchField` 搜索**（卡名、标签或卡面地址）、**`SegmentedTabs` 状态筛选**（全部 / 已换肤 / 原图）与 **`StyleChip` 标签筛选行**；卡片列表（类型标签、`sha256` 前 12 位、`context`、`#标签`、已隐藏 / 轮换标记、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 回退 / 还原」；未套用设计的卡片通过 `OriginalArt` 从该卡的原卡面 URL 下载缩略图并缓存在 App 私有 `cacheDir/originals/`，失败时回退占位图；缩略图加载中显示流光骨架，换肤 / 还原时旧图与新图交叉淡入，图面叠加斜向高光与底部渐隐）；`StyleBottomSheet` 含推荐模板、单卡隐藏开关、槽位选择、10 套模板网格（瓦片按压缩放、选中态平滑过渡）、素材库入口、自定义设计入口、标签与多设计轮换 |
 | **时间线** | 「清空本地时间线」；最近事件列表（标题、`TimelineKind` 标签、详情、时间），记录换肤、还原、备份与状态变更，最多保留 200 条 |
 | **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、自动化（自动适配卡面入口 / 隐私素卡 / 新卡自动换肤 / 自愈巡检 / 自动本地备份）、场景规则（深色自动换肤 / 每天定时 / 周末定时 / 每日轮换 / 充电中换肤 / 低电量换肤）、隐私与安全（应用锁 / 防截屏 / 隐私素卡颜色）、数据（设计管理 / 导出备份文件 / 导入备份文件 / 配置快照到时间线 / 单次写入（OneShot） / 立即自愈巡检 / 还原全部原图） |
 
@@ -290,7 +292,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 | **实时预览** | 每次参数变化在 `Dispatchers.IO` 调用 `ArtworkComposer.composeCard(spec, cardKey)` 生成缩略图，确认后再保存 |
 | **双槽位** | 套用目标为 `list` / `tap` / `both`，分别写 `listDesignId` / `tapDesignId` |
 | **设计配方** | 「复制配方」把参数导出为剪贴板 JSON；「粘贴配方」校验后回填模板、亮度、阴影、卡名与色标开关，方便分享与迁移 |
-| **保存并应用** | 生成 `custom_<时间戳>` 设计 → 发布 `artworks/<hash>.png` → 写映射 → 重启 Wallet |
+| **保存并套用** | 生成 `custom_<时间戳>` 设计 → 发布 `artworks/<hash>.png` → 写映射 → 重启 Wallet |
 
 ### 模板库与自定义双色渐变
 
@@ -299,8 +301,8 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 | 类别 | 模板 |
 |---|---|
 | 自定义渐变 | `gradient` 双色渐变：编辑器用两个 `StyleColorPicker` 选起止色，角度滑杆 0–360°，写入 `DesignSpec.gradientStart` / `gradientEnd` / `gradientAngle`，合成时由 `DesignCatalog.renderGradient()` 绘制 |
-| 质感渐变 | `mesh` 弥散、`prism` 棱镜、`carbon` 碳纤、`noise` 颗粒 |
-| 程序化图案 | `stripe` 条纹、`dots` 圆点、`grid` 网格、`wave` 波浪、`diagonal` 斜切 |
+| 质感渐变 | `mesh` 弥散（六处渐隐光斑）、`prism` 棱镜（渐变折光带 + 亮边）、`carbon` 碳纤（双色交替细编织 + 缎带高光）、`noise` 颗粒（粗细双层颗粒，固定种子） |
+| 程序化图案 | `stripe` 条纹（明暗相间 + 光带）、`dots` 圆点（错位半调点阵，向右下渐隐）、`grid` 网格（双向渐隐线 + 交点节点）、`wave` 波浪（多层平滑波浪 + 半透明涌浪）、`diagonal` 斜切（暗带 + 高光刃线 + 回声线） |
 
 真实银行卡卡面可通过「素材库」在线获取（见下节）或自行导入照片；编辑器内「素材库」按钮与卡片面板「从素材库选图」入口共用同一套素材库面板。
 
@@ -436,7 +438,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 ### 替换趋势折线图
 
-状态页每次加载（`loadStatusSnapshot`）把当前 `resolveCount` / `hitCount` 交给 `StateStore.addHitSample()`，尾部相同的样本会被跳过；最多保留 30 条采样（`HitSample(ts, resolve, hit)`）。样本数 ≥ 2 时状态页显示「替换趋势」卡片，用 Compose `Canvas` 绘制替换率（`hit / resolve`）折线并标注累计检查次数、替换次数与替换率。
+状态页每次加载（`loadStatusSnapshot`）把当前 `resolveCount` / `hitCount` 交给 `StateStore.addHitSample()`，尾部相同的样本会被跳过；最多保留 30 条采样（`HitSample(ts, resolve, hit)`）。样本数 ≥ 2 时状态页显示「替换趋势」卡片，用 Compose `Canvas` 绘制替换率（`hit / resolve`）平滑折线与渐变填充并标注累计检查次数、替换次数与替换率；采样更新时曲线从基线生长、圆点弹入，最新采样点带脉冲光环（减弱动效下直接显示最终帧）。
 
 ### 隐私与安全：应用锁、防截屏、隐私素卡颜色
 
