@@ -41,9 +41,9 @@ private data class TimelineStyle(
 )
 
 private fun styleOf(kind: TimelineKind): TimelineStyle = when (kind) {
-    TimelineKind.APPLY -> TimelineStyle("应用", R.drawable.ic_ui_palette, StatusLevel.OK)
+    TimelineKind.APPLY -> TimelineStyle("换肤", R.drawable.ic_ui_palette, StatusLevel.OK)
     TimelineKind.RESTORE -> TimelineStyle("还原", R.drawable.ic_ui_refresh, StatusLevel.INFO)
-    TimelineKind.DETECT -> TimelineStyle("探测", R.drawable.ic_ui_search, StatusLevel.INFO)
+    TimelineKind.DETECT -> TimelineStyle("识别", R.drawable.ic_ui_search, StatusLevel.INFO)
     TimelineKind.STATUS -> TimelineStyle("状态", R.drawable.ic_ui_report, StatusLevel.UNKNOWN)
     TimelineKind.BACKUP -> TimelineStyle("备份", R.drawable.ic_ui_download, StatusLevel.INFO)
     TimelineKind.HOOK -> TimelineStyle("适配", R.drawable.ic_ui_code, StatusLevel.WARN)
@@ -62,7 +62,7 @@ fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int, onRefres
     // Formatting is delegated to non-composable helpers to avoid non-observable locale reads.
     val events = stateStore.events()
     item(key = "timeline-header") {
-        WcPageTitle("时间线", "记录换肤、还原、探测与状态变更")
+        WcPageTitle("时间线", "记录换肤、还原与状态变更")
         Spacer(Modifier.height(12.dp))
         val latest = events.firstOrNull()
         WcHero(
@@ -71,7 +71,7 @@ fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int, onRefres
             message = if (latest != null) {
                 "最近一次 · ${formatEventDateTime(latest.id)}"
             } else {
-                "在卡片页应用一次卡面或运行自检后，事件会自动记录在这里"
+                "在「卡片」页套用一次设计或执行自愈巡检后，事件会自动记录在这里"
             },
             level = if (events.isEmpty()) StatusLevel.UNKNOWN else StatusLevel.INFO,
             modifier = Modifier.padding(horizontal = 16.dp),
@@ -97,7 +97,7 @@ fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int, onRefres
                 GroupBlockColumn(Modifier.fillMaxWidth().padding(20.dp)) {
                     ApkUiKitText("暂无事件", role = ApkUiTextRole.ActionLabel)
                     Spacer(Modifier.height(4.dp))
-                    ApkUiKitText("应用设计、还原卡面、运行自愈巡检或导出配置后，这里会按天分组显示记录。", role = ApkUiTextRole.Note)
+                    ApkUiKitText("套用设计、还原卡面、运行自愈巡检或导出配置后，这里会按天分组显示记录。", role = ApkUiTextRole.Note)
                 }
             }
         }

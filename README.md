@@ -32,7 +32,7 @@
 - [可选功能](#可选功能)
   - [隐私素卡](#隐私素卡)
   - [批量套用与还原](#批量套用与还原)
-  - [新卡自动套肤](#新卡自动套肤)
+  - [新卡自动换肤](#新卡自动换肤)
   - [设计编辑器：照片、参数、预览、双槽位与配方](#设计编辑器照片参数预览双槽位与配方)
   - [模板库与自定义双色渐变](#模板库与自定义双色渐变)
   - [在线卡面素材库（Cardentify / CardArt）](#在线卡面素材库cardentify--cardart)
@@ -49,7 +49,7 @@
   - [快捷设置磁贴与自愈巡检](#快捷设置磁贴与自愈巡检)
   - [版本历史、标签与批量套用](#版本历史标签与批量套用)
   - [设计管理页与设计包](#设计管理页与设计包)
-  - [命中趋势折线图](#命中趋势折线图)
+  - [替换趋势折线图](#替换趋势折线图)
   - [隐私与安全：应用锁、防截屏、隐私素卡颜色](#隐私与安全应用锁防截屏隐私素卡颜色)
   - [首次引导与一键修复](#首次引导与一键修复)
   - [快捷方式、小组件与深链配方](#快捷方式小组件与深链配方)
@@ -243,10 +243,10 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 | 页面 | 内容 |
 |---|---|
-| **状态** | 标题与「重新检测」；`AuroraBackground` 极光结论卡（`StatusTag` + 结论 + 最近一次 `status.message`，Wallet 更新且位点失效时顶部告警）；2×2 指标瓦片（ROOT / 卡面入口（已就绪 / 待处理）/ 已套卡面 / 已识别卡面（按 `sha256` 去重），指标与检查项由一次 `su` 批量读回的界面快照驱动）；「检查项」`GroupCard`（Root 权限 / LSPosed 注入 / 卡面入口 / 替换命中次数与最近 URL / Wallet 版本）；「命中趋势」迷你折线图；「反馈」`GroupCard`（记录 / 分享 / 复制诊断报告、最近状态更新、重启 Wallet、清空已识别 URL、一键修复） |
-| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计（先选模板与槽位）、一键隐私素卡；已识别卡片区含 **`StyleSearchField` 搜索**（URL / 摘要 / 上下文 / 标签）、**`SegmentedTabs` 状态筛选**（全部 / 已换肤 / 原图）与 **`StyleChip` 标签筛选行**；卡片列表（类型标签、`sha256` 前 12 位、`context`、`#标签`、已隐藏 / 轮换标记、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 回退 / 还原」；未套用设计的卡片不再显示占位图标，而是通过 `OriginalArt` 从该卡的原卡面 URL 下载缩略图并缓存在 App 私有 `cacheDir/originals/`，失败时回退占位图）；`StyleBottomSheet` 含推荐模板、单卡隐藏开关、槽位选择、10 套模板网格、素材库入口、自定义设计入口、标签与多设计轮换 |
+| **状态** | 标题与「重新检测」；`AuroraBackground` 极光结论卡（`StatusTag` + 结论 + 最近一次 `status.message`，Wallet 更新且位点失效时顶部告警）；2×2 指标瓦片（ROOT / 卡面入口（已就绪 / 待处理）/ 已换肤卡片 / 已识别卡面（按 `sha256` 去重），指标与检查项由一次 `su` 批量读回的界面快照驱动）；「检查项」`GroupCard`（Root 权限 / LSPosed 模块 / 卡面入口 / 替换统计（已检查 / 已替换次数与最近替换 URL）/ Wallet 版本）；「替换趋势」迷你折线图；「反馈」`GroupCard`（记录 / 分享 / 复制诊断报告、最近状态更新、重启 Wallet、清空已识别记录、一键修复） |
+| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计（先选模板与槽位）、一键隐私素卡；已识别卡片区含 **`StyleSearchField` 搜索**（卡名、标签或卡面地址）、**`SegmentedTabs` 状态筛选**（全部 / 已换肤 / 原图）与 **`StyleChip` 标签筛选行**；卡片列表（类型标签、`sha256` 前 12 位、`context`、`#标签`、已隐藏 / 轮换标记、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 回退 / 还原」；未套用设计的卡片不再显示占位图标，而是通过 `OriginalArt` 从该卡的原卡面 URL 下载缩略图并缓存在 App 私有 `cacheDir/originals/`，失败时回退占位图）；`StyleBottomSheet` 含推荐模板、单卡隐藏开关、槽位选择、10 套模板网格、素材库入口、自定义设计入口、标签与多设计轮换 |
 | **时间线** | 「清空本地时间线」；最近事件列表（标题、`TimelineKind` 标签、详情、时间），记录换肤、还原、备份与状态变更，最多保留 200 条 |
-| **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、自动化（自动适配卡面入口 / 隐私素卡 / 新卡自动套肤 / 自愈巡检 / 自动本地备份）、场景规则（深色自动换肤 / 每天定时 / 周末定时 / 每日轮换 / 充电中换肤 / 低电量换肤）、隐私与安全（应用锁 / 防截屏 / 隐私素卡颜色）、数据（设计管理 / 导出备份文件 / 导入备份文件 / 配置快照到时间线 / 单次写入缓存 OneShot / 立即自愈巡检 / 还原全部原图并卸载） |
+| **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、自动化（自动适配卡面入口 / 隐私素卡 / 新卡自动换肤 / 自愈巡检 / 自动本地备份）、场景规则（深色自动换肤 / 每天定时 / 周末定时 / 每日轮换 / 充电中换肤 / 低电量换肤）、隐私与安全（应用锁 / 防截屏 / 隐私素卡颜色）、数据（设计管理 / 导出备份文件 / 导入备份文件 / 配置快照到时间线 / 单次写入（OneShot） / 立即自愈巡检 / 还原全部原图） |
 
 > 所有 `su` 读写（读取状态、合成与写入卡面、重启 Wallet）都在 `Dispatchers.IO` 执行，页面先渲染标题与「正在读取…」占位，完成后再显示数据；连续点击会由 busy 标记拦截，避免重复触发。
 
@@ -272,9 +272,9 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 每次套用与还原都会写入本地时间线，并触发 `am force-stop` 让 Wallet 下次冷启动时重新加载卡面。
 
-### 新卡自动套肤
+### 新卡自动换肤
 
-「设置 → 自动化 → 新卡自动套肤」开启后，`ArtworkResponder` 在未命中 `cards` 映射且上下文不是 `auto` 时，回退到 `config.designs` 中第一个 `builtin_*` 设计（默认 `builtin_gradient`）；开启时若不存在内置设计，协调器会自动创建并发布 `builtin_gradient` 的卡面图片。整个回退发生在 Hook 进程内，**不依赖 App 常驻或后台任务**。
+「设置 → 自动化 → 新卡自动换肤」开启后，`ArtworkResponder` 在未命中 `cards` 映射且上下文不是 `auto` 时，回退到 `config.designs` 中第一个 `builtin_*` 设计（默认 `builtin_gradient`）；开启时若不存在内置设计，协调器会自动创建并发布 `builtin_gradient` 的卡面图片。整个回退发生在 Hook 进程内，**不依赖 App 常驻或后台任务**。
 
 > 该回退刻意跳过 `auto` 上下文：自动位点会看到 Wallet 内所有图片，若不排除会把非卡面图片也替换掉。
 
@@ -434,9 +434,9 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 - **设计包导出**：`coordinator.exportDesignPack()` 输出 `{"walletcanvas.designs":1,"designs":[...]}`，经 SAF 保存为 JSON 文件；
 - **设计包导入**：`importDesignPack()` 校验后合并进 `config.designs`，id 冲突自动追加 `_1`、`_2` 后缀；设计包只含参数，不含照片与原卡图。
 
-### 命中趋势折线图
+### 替换趋势折线图
 
-状态页每次加载（`loadStatusSnapshot`）把当前 `resolveCount` / `hitCount` 交给 `StateStore.addHitSample()`，尾部相同的样本会被跳过；最多保留 30 条采样（`HitSample(ts, resolve, hit)`）。样本数 ≥ 2 时状态页显示「命中趋势」卡片，用 Compose `Canvas` 绘制命中率（`hit / resolve`）折线并标注累计解析、命中与命中率。
+状态页每次加载（`loadStatusSnapshot`）把当前 `resolveCount` / `hitCount` 交给 `StateStore.addHitSample()`，尾部相同的样本会被跳过；最多保留 30 条采样（`HitSample(ts, resolve, hit)`）。样本数 ≥ 2 时状态页显示「替换趋势」卡片，用 Compose `Canvas` 绘制替换率（`hit / resolve`）折线并标注累计检查次数、替换次数与替换率。
 
 ### 隐私与安全：应用锁、防截屏、隐私素卡颜色
 
@@ -453,13 +453,13 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 ### 快捷方式、小组件与深链配方
 
 - **App 快捷方式**：`res/xml/shortcuts.xml` 提供两个长按图标快捷入口——「隐私素卡」（`ACTION_TOGGLE_PRIVACY`，直接切换并提示）与「卡片」（`ACTION_OPEN_CARDS`，直达卡片页）；
-- **桌面小组件**：`StatusWidgetProvider` + `widget_status.xml` 显示卡面替换状态（卡面替换生效中 / 正在定位卡面入口 / 适配失败 / 等待等，不显示位点数）与隐私素卡开关状态，按钮广播 `TOGGLE_PRIVACY` 一键切换；root 读写在 `goAsync()` 后台线程执行；
+- **桌面小组件**：`StatusWidgetProvider` + `widget_status.xml` 显示卡面替换状态（卡面替换生效中 / 等待打开 Google Wallet / 适配失败 / 等待等，不显示位点数）与隐私素卡开关状态，按钮广播 `TOGGLE_PRIVACY` 一键切换；root 读写在 `goAsync()` 后台线程执行；
 - **深链分享配方**：编辑器「分享配方链接」生成 `walletcanvas://recipe?data=<URL 编码的配方 JSON>`；`MainActivity` 解析 `VIEW` intent，`parseRecipe()` 校验后以 `imported_<ts>` 保存为设计并跳到卡片页。
 
 ### 文件级备份与 OneShot 界面
 
 - **文件级备份**：「设置 → 数据 → 导出备份文件」经 SAF `CreateDocument("application/json")` 保存完整 `config.json`；「导入备份文件」经 `OpenDocument` 读取并校验后调用 `ArtworkCoordinator.importConfig()` 整体替换配置、同步本地开关状态并重启 Wallet；
-- **OneShot 界面**：「设置 → 数据 → 单次写入缓存（OneShot）」打开 `OneShotScreen`，选择一张已识别卡片，按其当前映射设计（缺省取第一个 `builtin_*`）合成位图，由 `OneShotExporter` 经 `su` 原地覆写 `cache/image_manager_disk_cache/<sha256(url)>.0`：
+- **OneShot 界面**：「设置 → 数据 → 单次写入（OneShot）」打开 `OneShotScreen`，选择一张已识别卡片，按其当前映射设计（缺省取第一个 `builtin_*`）合成位图，由 `OneShotExporter` 经 `su` 原地覆写 `cache/image_manager_disk_cache/<sha256(url)>.0`：
   - 首次覆写前 `cp -p` 备份到 `/data/adb/walletcanvas/originals/`；
   - 通过 `base64 -d > 目标文件` 截断写入已有文件，保持 inode、owner、mode 与 SELinux 标签；
   - 提供 `restore(artUrl)` 从备份恢复原缓存。主路径不触碰缓存目录。
@@ -647,7 +647,7 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 | 位点适配 | 固定缓存路径 | 自适应发现 | **默认自动探测（DEX 结构筛选，兼容 R8 混淆）+ 手动位点兜底** |
 | 内置设计 | — | 6 套 + 照片编辑器 | **10 套自有模板 + 在线素材库（Cardentify / CardArt）+ 照片导入 + 亮度/阴影/卡名/色标 + 实时预览** |
 | 列表 / 刷卡双卡面 | — | — | **✓（列表 / 刷卡 / 两者槽位 + 位点 `context`）** |
-| 新卡自动套肤 | — | — | **✓（Hook 侧内置设计回退）** |
+| 新卡自动换肤 | — | — | **✓（Hook 侧内置设计回退）** |
 | 一键隐私素卡 | — | — | **✓（应用内 + 快捷设置磁贴）** |
 | 深色自动换肤 | — | — | **✓（Hook 侧夜间模式规则）** |
 | 相似卡防混淆 | — | — | **✓（按卡片派生色标）** |
@@ -664,7 +664,7 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 | 单卡隐藏 / 每卡轮换 | — | — | **✓（`CardDesign.hidden`、`rotateDesignIds` 按日轮换）** |
 | 充电 / 低电量规则 | — | — | **✓（sysfs 电池状态，无需权限）** |
 | 照片编辑 / 撤销重做 / 字体 / 光泽描边 | — | 照片编辑器 | **✓（旋转翻转裁剪、20 步撤销、4 字体、光泽与描边）** |
-| 设计管理 / 设计包 / 命中趋势 | — | — | **✓（引用统计、重命名删除、设计包导入导出、Canvas 折线图）** |
+| 设计管理 / 设计包 / 替换趋势 | — | — | **✓（引用统计、重命名删除、设计包导入导出、Canvas 折线图）** |
 | 图片贴纸 / 图层旋转 | — | — | **✓（SAF 导入贴纸，全部图层支持 0–360° 旋转）** |
 | 模板数量 | — | 6 套 | **10 套自有模板，另可在线检索 Cardentify / CardArt 卡面** |
 | 应用锁 / 防截屏 | — | — | **✓（设备凭证验证、FLAG_SECURE）** |

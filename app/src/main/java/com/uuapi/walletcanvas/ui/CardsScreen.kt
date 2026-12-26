@@ -233,7 +233,7 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
             message = if (seenCount == 0) {
                 "打开一次 Google Wallet 浏览卡片，模块会自动识别卡面"
             } else {
-                "其余 ${seenCount - mappedCount} 张保持原图；点开任意卡片可套用内置模板或自定义设计"
+                "其余 ${seenCount - mappedCount} 张保持原卡面；点开任意卡片即可套用模板或自定义设计"
             },
             level = if (mappedCount > 0) StatusLevel.OK else StatusLevel.INFO,
             modifier = Modifier.padding(horizontal = 16.dp),
@@ -243,14 +243,14 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
             SettingsActionRow(
                 icon = R.drawable.ic_ui_refresh,
                 title = "重新扫描",
-                summary = "重新读取卡面 URL 与映射状态",
+                summary = "重新读取已识别的卡面与换肤状态",
                 onClick = ui::refresh,
             )
             RowDivider()
             SettingsActionRow(
                 icon = R.drawable.ic_ui_palette,
                 title = "批量套用内置设计",
-                summary = "选择模板与槽位后应用到全部已识别卡片",
+                summary = "选择模板与槽位后套用到全部已识别卡片",
                 onClick = { ui.showBatch = true },
             )
             RowDivider()
@@ -272,7 +272,7 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
                 query = ui.query,
                 onQueryChange = { ui.query = it.take(40) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                placeholder = "搜索 URL / 摘要 / 上下文 / 标签",
+                placeholder = "搜索卡名、标签或卡面地址",
             )
             Spacer(Modifier.height(8.dp))
             SegmentedTabs(
@@ -503,7 +503,7 @@ internal fun CardsOverlays(ui: CardsUi) {
                         ApkUiKitText("当前卡面预览", role = ApkUiTextRole.ActionLabel)
                         Spacer(Modifier.height(2.dp))
                         ApkUiKitText(
-                            if (currentCard?.hidden == true) "这张卡当前显示隐私素卡" else "未套用时显示 Wallet 原图；选择下方设计后立即重新生成",
+                            if (currentCard?.hidden == true) "这张卡当前显示隐私素卡" else "未套用时显示原卡面；选择下方设计后立即生效",
                             role = ApkUiTextRole.Note,
                         )
                         Spacer(Modifier.height(6.dp))
@@ -512,7 +512,7 @@ internal fun CardsOverlays(ui: CardsUi) {
                 }
                 Spacer(Modifier.height(14.dp))
 
-                ApkUiKitText("应用到哪个槽位", role = ApkUiTextRole.Note)
+                ApkUiKitText("套用到哪个槽位", role = ApkUiTextRole.Note)
                 Spacer(Modifier.height(6.dp))
                 SegmentedTabs(
                     options = listOf("列表", "刷卡", "两者"),
@@ -638,7 +638,7 @@ internal fun CardsOverlays(ui: CardsUi) {
         val snap = ui.snapshot
         StyleBottomSheet(title = "批量套用内置设计", onDismissRequest = { ui.showBatch = false }) {
             Column(Modifier.fillMaxWidth()) {
-                ApkUiKitText("应用到哪个槽位", role = ApkUiTextRole.Note)
+                ApkUiKitText("套用到哪个槽位", role = ApkUiTextRole.Note)
                 Spacer(Modifier.height(6.dp))
                 SegmentedTabs(
                     options = listOf("列表", "刷卡", "两者"),
@@ -650,7 +650,7 @@ internal fun CardsOverlays(ui: CardsUi) {
                     onSelect = { idx -> ui.batchSlot = listOf("list", "tap", "both")[idx] },
                 )
                 Spacer(Modifier.height(12.dp))
-                ApkUiKitText("选择模板（将应用到 ${snap?.seen?.size ?: 0} 张卡片）", role = ApkUiTextRole.Note)
+                ApkUiKitText("选择模板（将套用到 ${snap?.seen?.size ?: 0} 张卡片）", role = ApkUiTextRole.Note)
                 Spacer(Modifier.height(8.dp))
                 WcTemplateGrid(
                     templateIds = DesignCatalog.ids,

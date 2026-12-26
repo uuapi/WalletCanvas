@@ -99,7 +99,7 @@ fun DesignManagerScreen(
             WcHero(
                 eyebrow = "设计资产",
                 headline = if (config == null) "正在读取设计库…" else "共 ${config.designs.size} 个已保存设计",
-                message = "设计包只包含设计参数（JSON），不含照片与下载的原卡图；导入时同名 id 会自动加后缀。",
+                message = "设计包只包含设计参数，不含照片与原卡面；导入时重名设计会自动加后缀。",
                 level = com.uuapi.apkuikit.theme.StatusLevel.INFO,
             )
             Spacer(Modifier.height(12.dp))
@@ -126,7 +126,7 @@ fun DesignManagerScreen(
                     Column(Modifier.fillMaxWidth()) {
                         ApkUiKitText("还没有保存过设计", role = ApkUiTextRole.ActionLabel)
                         Spacer(Modifier.height(2.dp))
-                        ApkUiKitText("在卡片页打开任意卡片 →「自定义设计」保存后会出现在这里", role = ApkUiTextRole.Note)
+                        ApkUiKitText("在「卡片」页打开任意卡片 →「自定义设计」保存后会出现在这里", role = ApkUiTextRole.Note)
                     }
                 }
             } else {
@@ -153,7 +153,7 @@ fun DesignManagerScreen(
                                     )
                                     Spacer(Modifier.height(3.dp))
                                     ApkUiKitText(
-                                        (if (builtinLabel != null) "模板 $builtinLabel · " else "") + "被 $usage 张卡引用",
+                                        (if (builtinLabel != null) "模板 $builtinLabel · " else "") + "已被 $usage 张卡套用",
                                         role = ApkUiTextRole.Note,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,

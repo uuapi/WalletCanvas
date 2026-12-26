@@ -146,7 +146,7 @@ fun LazyListScope.SettingsScreen(
         val status = snap?.status ?: StatusInfo()
 
         val statusTag = when (status.state) {
-            "active" -> if (status.replaceSites > 0) "模块已激活" to StatusLevel.OK else "无可替换入口" to StatusLevel.WARN
+            "active" -> if (status.replaceSites > 0) "模块已激活" to StatusLevel.OK else "卡面入口未就绪" to StatusLevel.WARN
             "observing" -> "正在定位卡面入口" to StatusLevel.INFO
             "unconfigured" -> "等待自动适配卡面入口" to StatusLevel.INFO
             "loading" -> "正在准备卡面入口" to StatusLevel.INFO
@@ -175,7 +175,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_search,
                 title = "自动适配卡面入口",
-                summary = "按当前 Wallet 版本自动定位并挂载卡面入口（兼容 R8 混淆），通常保持开启即可",
+                summary = "按当前 Wallet 版本自动适配卡面入口，通常保持开启即可",
                 checked = config.autoImageLoaderHook,
             ) { enabled ->
                 runAction { coordinator.setAutoImageLoaderHook(enabled) }
@@ -192,8 +192,8 @@ fun LazyListScope.SettingsScreen(
             RowDivider()
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_add,
-                title = "新卡自动套肤",
-                summary = "未单独映射的新卡自动使用内置默认设计（渐变）",
+                title = "新卡自动换肤",
+                summary = "未单独设置的新卡自动套用内置默认设计（渐变）",
                 checked = config.autoSkinNewCards,
             ) { enabled ->
                 runAction { coordinator.setAutoSkinNewCards(enabled) }
@@ -212,7 +212,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_download,
                 title = "自动本地备份",
-                summary = "每次套用或导入后把 config.json 写入 Downloads/WalletCanvas/backups（保留最近 10 份）",
+                summary = "每次换肤或导入后自动备份配置到 Downloads/WalletCanvas/backups（保留最近 10 份）",
                 checked = autoBackupEnabled,
             ) {
                 autoBackupEnabled = it
@@ -233,7 +233,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_clock,
                 title = "定时换肤（每天 22:00–07:00）",
-                summary = "本地时间落在夜间时段时使用 Carbon 设计，白天恢复原映射",
+                summary = "夜间时段自动使用 Carbon 设计，白天按原设置显示",
                 checked = config.rules.any { it.trigger == "schedule" && it.enabled },
             ) { enabled ->
                 runAction { coordinator.setScheduleRule(enabled, weekendOnly = false) }
@@ -260,7 +260,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_brightness,
                 title = "充电中换肤（棱镜）",
-                summary = "读取电池状态文件，充电或已充满时使用棱镜设计",
+                summary = "充电或已充满时自动使用棱镜设计",
                 checked = config.rules.any { it.trigger == "charging" && it.enabled },
             ) { enabled ->
                 runAction { coordinator.setChargingRule(enabled) }
@@ -279,7 +279,7 @@ fun LazyListScope.SettingsScreen(
         GroupCard {
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_lock,
-                title = "应用锁（设备凭证）",
+                title = "应用锁",
                 summary = "每次打开需验证 PIN / 图案 / 生物识别（下次打开生效）",
                 checked = appLockEnabled,
             ) {
@@ -289,7 +289,7 @@ fun LazyListScope.SettingsScreen(
             RowDivider()
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_verified,
-                title = "防截屏（FLAG_SECURE）",
+                title = "防截屏",
                 summary = "阻止截屏与最近任务缩略图，立即生效",
                 checked = secureScreen,
             ) { enabled ->
@@ -312,7 +312,7 @@ fun LazyListScope.SettingsScreen(
                 ApkUiKitText("隐私素卡颜色", role = ApkUiTextRole.ActionLabel)
                 Spacer(Modifier.height(2.dp))
                 ApkUiKitText(
-                    "当前 #%06X（作用于全局隐私模式与单卡隐藏）".format(currentColor and 0xFFFFFF),
+                    "当前 #%06X · 作用于隐私素卡模式与单卡隐藏".format(currentColor and 0xFFFFFF),
                     role = ApkUiTextRole.Note,
                 )
                 Spacer(Modifier.height(10.dp))
@@ -362,41 +362,41 @@ fun LazyListScope.SettingsScreen(
             SettingsActionRow(
                 icon = R.drawable.ic_ui_download,
                 title = "导出备份文件",
-                summary = "把完整配置（卡片 / 设计 / 规则）保存为 JSON 文件",
+                summary = "把卡片、设计、规则与全部设置保存为备份文件",
                 onClick = { exportLauncher.launch("walletcanvas-backup.json") },
             )
             RowDivider()
             SettingsActionRow(
                 icon = R.drawable.ic_ui_refresh,
                 title = "导入备份文件",
-                summary = "选择之前导出的 JSON，整体替换当前配置并停止 Wallet，重新打开后生效",
+                summary = "选择之前导出的备份文件，整体替换当前配置并停止 Wallet，重新打开后生效",
                 onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
             )
             RowDivider()
             SettingsActionRow(
                 icon = R.drawable.ic_ui_copy,
                 title = "导出配置快照到时间线",
-                summary = "把当前 config.json 快照记录到时间线（JSON）",
+                summary = "把当前配置快照记录到时间线，便于回看",
                 onClick = {
                     runAction {
                         val json = BridgeStore.configToJson(config).toString(2)
                         // Store the snapshot itself (bounded so SharedPreferences stays small) rather
                         // than just its byte count, as the action title promises.
                         val detail = if (json.length > SNAPSHOT_LIMIT) {
-                            json.take(SNAPSHOT_LIMIT) + "\n…（已截断，完整快照 ${json.length} 字节）"
+                            json.take(SNAPSHOT_LIMIT) + "\n…（已截断）"
                         } else {
                             json
                         }
                         stateStore.addEvent(TimelineKind.BACKUP, "已导出配置快照", detail)
-                        ApplyResult(true, "配置快照已记录到时间线（${json.length} 字节）")
+                        ApplyResult(true, "配置快照已记录到时间线")
                     }
                 },
             )
             RowDivider()
             SettingsActionRow(
                 icon = R.drawable.ic_ui_code,
-                title = "单次写入缓存（OneShot）",
-                summary = "临时 root 兼容：原地覆写某张卡的 Glide 缓存文件（首次先备份原图）",
+                title = "单次写入（OneShot）",
+                summary = "临时 root 兼容方案：直接覆写某张卡的 Wallet 缓存图片（首次先备份原图）",
                 onClick = { showOneShot = true },
             )
             RowDivider()
@@ -409,8 +409,8 @@ fun LazyListScope.SettingsScreen(
             RowDivider()
             SettingsActionRow(
                 icon = R.drawable.ic_ui_refresh,
-                title = "还原全部原图并停用",
-                summary = "清除所有映射、规则与自动套肤并停止 Wallet，重新打开后生效；不卸载模块，自定义设计仍保留",
+                title = "还原全部原图",
+                summary = "清除全部换肤设置、规则与自动换肤并停止 Wallet；不卸载模块，自定义设计仍保留",
                 onClick = { showRestoreAll = true },
             )
         }
@@ -433,7 +433,7 @@ fun LazyListScope.SettingsScreen(
         ConfirmDialog(
             visible = showRestoreAll,
             title = "还原全部原图",
-            message = "将移除所有卡面映射、关闭条件换肤规则与自动套肤，并停止 Google Wallet；自定义设计仍保留以便后续重新启用。",
+            message = "将清除全部卡面换肤设置、关闭条件换肤规则与自动换肤，并停止 Google Wallet；自定义设计仍保留，可随时重新套用。",
             confirmLabel = "确认",
             dismissLabel = "取消",
             destructive = true,

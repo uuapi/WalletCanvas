@@ -126,7 +126,7 @@ fun LazyListScope.StatusScreen(
             }
         }
 
-        WcPageTitle("WalletCanvas", "Google Wallet 卡面自定义 · libxposed API 102")
+        WcPageTitle("WalletCanvas", "为 Google Wallet 卡面换上新外观")
         Spacer(Modifier.height(12.dp))
 
         val snap = snapshot
@@ -172,19 +172,19 @@ fun LazyListScope.StatusScreen(
             status.state == "unconfigured" -> "打开一次 Google Wallet，模块会自动完成设置"
             status.state == "loading" -> "正在准备卡面入口…"
             status.state == "failed" -> "当前 Wallet 版本未能自动适配，可以重新打开 Wallet 再试，或复制诊断报告反馈"
-            else -> "等待 Wallet 进程回报状态"
+            else -> "打开一次 Google Wallet 后会自动完成检测"
         }
 
         WcHero(
-            eyebrow = "运行诊断",
+            eyebrow = "运行状态",
             headline = conclusion,
             message = statusLine,
             level = level,
             modifier = Modifier.padding(horizontal = 16.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HeroStat("${status.resolveCount}", "次解析")
-                HeroStat("${status.hitCount}", "次命中")
+                HeroStat("${status.resolveCount}", "次检查")
+                HeroStat("${status.hitCount}", "次替换")
                 HeroStat("${if (status.replaceSites > 0) "就绪" else "待处理"}", "卡面入口")
             }
         }
@@ -197,7 +197,7 @@ fun LazyListScope.StatusScreen(
                 value = if (rootOk) "可用" else "不可用",
                 statusText = if (rootOk) "正常" else "待处理",
                 level = if (rootOk) StatusLevel.OK else StatusLevel.WARN,
-                caption = "写入共享桥与停止 Wallet",
+                caption = "写入卡面配置与停止 Wallet",
                 modifier = Modifier.weight(1f),
             )
             WcMetricTile(
@@ -214,11 +214,11 @@ fun LazyListScope.StatusScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             WcMetricTile(
                 icon = R.drawable.ic_ui_palette,
-                label = "已套卡面",
+                label = "已换肤卡片",
                 value = "$activeCount",
-                statusText = if (activeCount > 0) "生效中" else "未套用",
+                statusText = if (activeCount > 0) "生效中" else "未换肤",
                 level = if (activeCount > 0) StatusLevel.OK else StatusLevel.WARN,
-                caption = "已启用映射的卡片",
+                caption = "已启用换肤的卡片",
                 modifier = Modifier.weight(1f),
             )
             WcMetricTile(
@@ -227,7 +227,7 @@ fun LazyListScope.StatusScreen(
                 value = "$seenCount",
                 statusText = if (seenCount > 0) "正常" else "待处理",
                 level = if (seenCount > 0) StatusLevel.OK else StatusLevel.WARN,
-                caption = "来自 Wallet 卡面加载（去重后）",
+                caption = "Wallet 加载过的卡面（已去重）",
                 modifier = Modifier.weight(1f),
             )
         }
@@ -235,9 +235,9 @@ fun LazyListScope.StatusScreen(
 
         SectionHeader("检查项")
         GroupCard {
-            WcCheckRow("Root 权限", rootOk, "App 侧写入共享桥与停止 Wallet 所必需")
+            WcCheckRow("Root 权限", rootOk, "写入卡面配置与停止 Wallet 所必需")
             RowDivider()
-            WcCheckRow("LSPosed 注入", status.state != "idle", if (status.state != "idle") "模块已注入 Google Wallet" else "打开一次 Google Wallet 后自动回报")
+            WcCheckRow("LSPosed 模块", status.state != "idle", if (status.state != "idle") "已在 Google Wallet 中生效" else "打开一次 Google Wallet 后自动检测")
             RowDivider()
             WcCheckRow(
                 "卡面入口",
@@ -252,10 +252,10 @@ fun LazyListScope.StatusScreen(
             )
             RowDivider()
             WcCheckRow(
-                "替换命中",
+                "替换统计",
                 status.hitCount > 0,
-                "解析 ${status.resolveCount} 次 · 命中 ${status.hitCount} 次" +
-                    if (status.lastResolve.isNotBlank()) " · 最近 ${status.lastResolve.take(48)}" else "",
+                "已检查 ${status.resolveCount} 次 · 已替换 ${status.hitCount} 次" +
+                    if (status.lastResolve.isNotBlank()) " · 最近替换 ${status.lastResolve.take(48)}" else "",
             )
             RowDivider()
             WcCheckRow(
@@ -272,14 +272,14 @@ fun LazyListScope.StatusScreen(
         }
 
         if (snap.hitSamples.size >= 2) {
-            SectionHeader("命中趋势（最近 ${snap.hitSamples.size} 次采样）")
+            SectionHeader("替换趋势（最近 ${snap.hitSamples.size} 次采样）")
             GroupCard {
                 GroupBlockColumn(Modifier.fillMaxWidth().padding(16.dp)) {
                     HitSparkline(samples = snap.hitSamples)
                     Spacer(Modifier.height(8.dp))
                     val last = snap.hitSamples.last()
                     val ratio = if (last.resolve > 0) last.hit * 100 / last.resolve else 0
-                    ApkUiKitText("累计解析 ${last.resolve} · 命中 ${last.hit} · 命中率 $ratio%", role = ApkUiTextRole.Note)
+                    ApkUiKitText("累计检查 ${last.resolve} 次 · 替换 ${last.hit} 次 · 替换率 $ratio%", role = ApkUiTextRole.Note)
                 }
             }
         }
@@ -307,12 +307,12 @@ fun LazyListScope.StatusScreen(
             RowDivider()
             SettingsActionRow(
                 icon = R.drawable.ic_ui_delete,
-                title = "清空已识别 URL",
-                summary = "清空 seen.json，重新打开 Wallet 浏览卡片可重新识别",
+                title = "清空已识别记录",
+                summary = "清除已记录的卡面加载地址，重新打开 Wallet 浏览卡片可再次识别",
                 onClick = {
                     runAction {
                         val ok = bridge.clearSeen()
-                        ApplyResult(ok, if (ok) "已清空已识别 URL" else "清空失败，请检查 root 权限")
+                        ApplyResult(ok, if (ok) "已清空已识别记录" else "清空失败，请检查 root 权限")
                     }
                 },
             )
@@ -323,7 +323,7 @@ fun LazyListScope.StatusScreen(
             SettingsActionRow(
                 icon = R.drawable.ic_ui_report,
                 title = "记录诊断报告",
-                summary = "含 root / 运行状态 / 最近卡面数量（已脱敏）",
+                summary = "包含运行状态、卡面数量等诊断信息（已脱敏）",
                 onClick = {
                     val report = buildReport(status, config, rootOk, seenCount, snap.seenRecords, snap.walletVersionName)
                     stateStore.addEvent(TimelineKind.STATUS, "诊断报告", report)
@@ -367,16 +367,17 @@ fun LazyListScope.StatusScreen(
             RowDivider()
             SettingsActionRow(
                 icon = R.drawable.ic_ui_verified,
-                title = "一键修复（巡检 + 清空 URL + 停止 Wallet）",
-                summary = "重新生成缺失卡面图片、清空已识别 URL 并停止 Wallet，重新打开后生效",
+                title = "一键修复",
+                summary = "补全缺失的卡面图片、清空已识别记录并停止 Wallet，重新打开后生效",
                 onClick = {
                     runAction {
                         val heal = coordinator.selfHeal()
                         val cleared = bridge.clearSeen()
                         RootShell.forceStopWallet()
+                        val clearText = if (cleared) "已清空已识别记录" else "清空已识别记录失败"
                         ApplyResult(
-                            true,
-                            "巡检：${heal.message}；清空 URL：${if (cleared) "成功" else "失败"}；已停止 Wallet，重新打开后生效",
+                            cleared,
+                            "${heal.message}；$clearText；已停止 Wallet，重新打开后生效",
                         )
                     }
                 },

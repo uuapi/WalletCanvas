@@ -159,7 +159,7 @@ fun DesignEditorScreen(
     var pendingUndo by remember { mutableStateOf<EditorSnapshot?>(null) }
     var favorites by remember { mutableStateOf(stateStore.favoriteTemplates) }
     var recent by remember { mutableStateOf(stateStore.recentTemplates) }
-    // One design id per editor session: pressing "保存并应用" repeatedly updates the same
+    // One design id per editor session: pressing "保存并套用" repeatedly updates the same
     // design instead of piling up a new custom_<timestamp> entry on every tap.
     val draftId = remember { "custom_${System.currentTimeMillis()}" }
 
@@ -480,7 +480,7 @@ fun DesignEditorScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 ApkUiKitText(
-                    if (photoPath != null) "当前底图：本地照片（Lanczos3 缩放）"
+                    if (photoPath != null) "当前底图：本地照片"
                     else "当前底图：内置模板 ${DesignCatalog.label(templateId)}",
                     role = ApkUiTextRole.Note,
                 )
@@ -606,7 +606,7 @@ fun DesignEditorScreen(
             WcPanel {
                 EditorSwitchRow(
                     title = "保留原卡徽标与圆角",
-                    summary = "下载原卡图，保留顶部徽标区域并作为圆角遮罩",
+                    summary = "下载原卡面，保留顶部徽标区域并作为圆角遮罩",
                     checked = preserveOriginal,
                     onChange = { enabled ->
                         if (!enabled) {
@@ -621,10 +621,10 @@ fun DesignEditorScreen(
                                 }
                                 if (path != null) {
                                     originalPath = path
-                                    toast.success("已下载原卡图")
+                                    toast.success("已下载原卡面")
                                 } else {
                                     preserveOriginal = false
-                                    toast.error("下载原卡图失败（可能需要网络或该 URL 已失效）")
+                                    toast.error("下载原卡面失败：请检查网络，或该卡面地址已失效")
                                 }
                             }
                         }
@@ -646,7 +646,7 @@ fun DesignEditorScreen(
                     Spacer(Modifier.height(4.dp))
                     EditorSwitchRow(
                         title = "预览原图",
-                        summary = "切换查看下载的原始卡面，便于对比徽标与圆角",
+                        summary = "切换查看下载的原卡面，便于对比徽标与圆角",
                         checked = showOriginal,
                         onChange = { showOriginal = it },
                     )
@@ -984,7 +984,7 @@ fun DesignEditorScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 StyleButton(onClick = onDismiss, text = "取消", modifier = Modifier.weight(1f))
                 StyleButton(
-                    text = if (busy) "正在应用…" else "保存并应用",
+                    text = if (busy) "正在套用…" else "保存并套用",
                     icon = R.drawable.ic_ui_check,
                     primary = true,
                     loading = busy,

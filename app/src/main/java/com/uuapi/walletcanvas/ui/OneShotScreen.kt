@@ -50,12 +50,12 @@ fun OneShotScreen(
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
 
-    StyleBottomSheet(title = "单次写入缓存（OneShot）", onDismissRequest = onDismiss) {
+    StyleBottomSheet(title = "单次写入（OneShot）", onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth()) {
             WcHero(
                 eyebrow = "兼容出口",
-                headline = "临时 root 的单次写入",
-                message = "直接覆写该卡在 Wallet 的 Glide 缓存文件（保留 inode / 权限 / SELinux），首次覆写前把原图备份到 /data/adb/walletcanvas/originals。主路径不需要使用。",
+                headline = "临时 root 兼容写入",
+                message = "把这张卡的换肤结果直接写入 Wallet 的图片缓存；首次写入前会备份原图，可随时还原。仅作临时 root 兼容用途，日常换肤不需要使用。",
                 level = StatusLevel.INFO,
             )
             Spacer(Modifier.height(14.dp))
@@ -83,6 +83,7 @@ fun OneShotScreen(
                                     spec = spec,
                                     cardKey = entry.sha256,
                                     modifier = Modifier.width(84.dp),
+                                    originalUrl = entry.url,
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
@@ -103,7 +104,7 @@ fun OneShotScreen(
                             }
                             Spacer(Modifier.height(10.dp))
                             StyleButton(
-                                text = "写入 Glide 缓存",
+                                text = "写入 Wallet 缓存",
                                 icon = R.drawable.ic_ui_download,
                                 primary = true,
                                 enabled = spec != null && !busy,
@@ -121,7 +122,7 @@ fun OneShotScreen(
                                         }
                                         busy = false
                                         if (ok) toast.success("已写入缓存：${entry.label}")
-                                        else toast.error("写入失败（缓存文件不存在或权限不足）")
+                                        else toast.error("写入失败：未找到 Wallet 缓存图片，或权限不足")
                                     }
                                 },
                             )

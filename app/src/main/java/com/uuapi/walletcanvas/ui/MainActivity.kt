@@ -380,7 +380,7 @@ private fun WalletCanvasRoot(
                             runCatching { coordinator.saveDesign(recipe.copy(id = "imported_$now", updatedAt = now)) }.getOrNull()
                         }
                         if (saved?.ok == true) {
-                            toast.success("已导入配方，可在卡片页选择")
+                            toast.success("已导入配方，可在「卡片」页套用")
                             tab = 1
                         } else {
                             toast.error(saved?.message ?: "导入配方失败")

@@ -81,12 +81,12 @@ class ArtworkCoordinator(
             rotateDesignIds = previous?.rotateDesignIds.orEmpty(),
         )
         val next = config.copy(cards = config.cards + (cardKey to nextDesign))
-        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入映射失败")
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入卡面配置失败")
         healLocked(next)
         autoBackup(next)
         RootShell.forceStopWallet()
-        state.addEvent(TimelineKind.APPLY, "已应用设计「${spec.name}」", "卡片 $cardKey · $slot")
-        ApplyResult(true, "已应用，重新打开 Wallet 后生效", nextDesign.revision)
+        state.addEvent(TimelineKind.APPLY, "已套用设计「${spec.name}」", "卡片 $cardKey · $slot")
+        ApplyResult(true, "已套用，重新打开 Wallet 后生效", nextDesign.revision)
     }
 
     /** Reverts the card to the previous slot mapping recorded in [CardDesign.history]. */
@@ -102,7 +102,7 @@ class ArtworkCoordinator(
             revision = card.revision + 1,
         )
         val next = config.copy(cards = config.cards + (cardKey to updated))
-        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入映射失败")
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入卡面配置失败")
         // The restored design's artwork may have been pruned after it was replaced; republish.
         healLocked(next)
         RootShell.forceStopWallet()
@@ -216,7 +216,7 @@ class ArtworkCoordinator(
         healLocked(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, "已删除设计", designId)
-        ApplyResult(true, "已删除设计并清理映射")
+        ApplyResult(true, "已删除设计并解除对应卡面的套用")
     }
 
     /** Serialises selected (or all) designs as a portable design pack JSON. */
@@ -279,7 +279,7 @@ class ArtworkCoordinator(
     fun restore(cardKey: String): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
         val next = config.copy(cards = config.cards - cardKey)
-        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入映射失败")
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入卡面配置失败")
         healLocked(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.RESTORE, "已还原卡片原图", cardKey)
@@ -316,8 +316,13 @@ class ArtworkCoordinator(
         healLocked(next)
         state.privacyMode = mode == "privacy"
         RootShell.forceStopWallet()
-        state.addEvent(TimelineKind.STATUS, "全局模式切换为 $mode")
-        ApplyResult(true, "已切换为 $mode")
+        val label = when (mode) {
+            "privacy" -> "隐私素卡模式"
+            "demo" -> "演示模式"
+            else -> "普通模式"
+        }
+        state.addEvent(TimelineKind.STATUS, "全局模式切换为「$label」")
+        ApplyResult(true, "已切换为「$label」，重新打开 Wallet 后生效")
     }
 
     /** Toggles the experimental Glide/Coil auto-detection hook; takes effect after Wallet restarts. */
@@ -329,7 +334,7 @@ class ArtworkCoordinator(
         RootShell.forceStopWallet()
         state.addEvent(
             TimelineKind.STATUS,
-            if (enabled) "已开启自动图片加载入口探测" else "已关闭自动图片加载入口探测",
+            if (enabled) "已开启自动适配卡面入口" else "已关闭自动适配卡面入口",
         )
         ApplyResult(true, if (enabled) "已开启，重新打开 Wallet 后生效" else "已关闭，重新打开 Wallet 后生效")
     }
@@ -352,7 +357,7 @@ class ArtworkCoordinator(
         RootShell.forceStopWallet()
         state.addEvent(
             TimelineKind.STATUS,
-            if (enabled) "已开启新卡自动套肤" else "已关闭新卡自动套肤",
+            if (enabled) "已开启新卡自动换肤" else "已关闭新卡自动换肤",
         )
         ApplyResult(true, if (enabled) "已开启，重新打开 Wallet 后生效" else "已关闭，重新打开 Wallet 后生效")
     }
@@ -484,9 +489,9 @@ class ArtworkCoordinator(
         state.addEvent(
             TimelineKind.BACKUP,
             "已导入配置备份",
-            "卡片 ${next.cards.size} · 设计 ${next.designs.size} · 位点 ${next.hookSignatures.size}$repairedText",
+            "卡片 ${next.cards.size} · 设计 ${next.designs.size}$repairedText",
         )
-        ApplyResult(true, "已导入：卡片 ${next.cards.size} · 设计 ${next.designs.size} · 位点 ${next.hookSignatures.size}$repairedText")
+        ApplyResult(true, "已导入：卡片 ${next.cards.size} · 设计 ${next.designs.size}$repairedText")
     }
 
     /**

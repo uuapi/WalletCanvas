@@ -33,11 +33,11 @@ class StatusWidgetProvider : AppWidgetProvider() {
                             "active" ->
                                 if (status.replaceSites > 0) "卡面替换生效中"
                                 else "正在准备卡面入口"
-                            "observing" -> "正在定位卡面入口"
-                            "unconfigured" -> "打开 Wallet 后自动适配"
+                            "observing" -> "等待打开 Google Wallet"
+                            "unconfigured" -> "打开 Google Wallet 后自动适配"
                             "loading" -> "正在准备卡面入口"
                             "failed" -> "卡面入口适配失败"
-                            else -> "等待 Wallet 进程状态"
+                            else -> "等待打开 Google Wallet"
                         },
                     )
                     if (privacy) append(" · 隐私素卡已开启")
