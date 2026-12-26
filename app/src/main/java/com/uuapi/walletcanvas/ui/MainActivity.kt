@@ -319,8 +319,8 @@ private fun WalletCanvasRoot(
             AnimatedVisibility(
                 visible = visibility.visible,
                 modifier = Modifier.align(Alignment.BottomCenter),
-                enter = slideInVertically(tween(240)) { it } + fadeIn(tween(200)),
-                exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(160)),
+                enter = slideInVertically(tween(motionDuration(240))) { it } + fadeIn(tween(motionDuration(200))),
+                exit = slideOutVertically(tween(motionDuration(200))) { it } + fadeOut(tween(motionDuration(160))),
             ) {
                 Box(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
                     FloatingCapsuleBar(

@@ -454,23 +454,31 @@ private fun HitSparkline(samples: List<HitSample>) {
     } else {
         1f
     }
-    Canvas(Modifier.fillMaxWidth().height(92.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(96.dp)) {
         val ratios = samples.map { s ->
             if (s.resolve > 0) (s.hit.toFloat() / s.resolve).coerceIn(0f, 1f) else 0f
         }
         val w = size.width
         val h = size.height
-        val top = 8f
-        val bottom = h - 2f
-        drawLine(gridColor, Offset(0f, bottom), Offset(w, bottom), strokeWidth = 1.5f)
-        drawLine(gridColor.copy(alpha = 0.5f), Offset(0f, top), Offset(w, top), strokeWidth = 1f)
-        drawLine(gridColor.copy(alpha = 0.28f), Offset(0f, (top + bottom) / 2f), Offset(w, (top + bottom) / 2f), strokeWidth = 1f)
+        // Density-aware geometry: every stroke and dot is sized in dp, and the plot keeps a side
+        // inset so the first / last dot, the pulse halo and the round line caps are never clipped.
+        val inset = 12.dp.toPx()
+        val left = inset
+        val right = w - inset
+        val top = 10.dp.toPx()
+        val bottom = h - 3.dp.toPx()
+        val gridStroke = 1.dp.toPx()
+        drawLine(gridColor, Offset(left, bottom), Offset(right, bottom), strokeWidth = gridStroke * 1.6f, cap = StrokeCap.Round)
+        drawLine(gridColor.copy(alpha = 0.5f), Offset(left, top), Offset(right, top), strokeWidth = gridStroke, cap = StrokeCap.Round)
+        drawLine(gridColor.copy(alpha = 0.28f), Offset(left, (top + bottom) / 2f), Offset(right, (top + bottom) / 2f), strokeWidth = gridStroke, cap = StrokeCap.Round)
         if (ratios.size < 2) return@Canvas
         val progress = reveal.value
         val grow = 0.55f + 0.45f * progress
-        val stepX = w / (ratios.size - 1)
+        // Small headroom under the top guide leaves space for the dot sitting on a 100% sample.
+        val headroom = 3.dp.toPx()
+        val stepX = (right - left) / (ratios.size - 1)
         val points = ratios.mapIndexed { index, ratio ->
-            Offset(index * stepX, bottom - ratio * (bottom - top) * grow)
+            Offset(left + index * stepX, bottom - ratio * (bottom - top - headroom) * grow)
         }
         fun yAt(v: Float): Float = v.coerceIn(top, bottom)
         // Smooth cubic curve through every sample (Catmull-Rom style control points), clamped
@@ -509,15 +517,17 @@ private fun HitSparkline(samples: List<HitSample>) {
             path = line,
             brush = brush,
             alpha = progress,
-            style = Stroke(width = 3.2f, cap = StrokeCap.Round),
+            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
         )
+        val outerDot = 4.6.dp.toPx()
+        val innerDot = 3.1.dp.toPx()
         points.forEachIndexed { index, pt ->
             val latest = index == points.lastIndex
             if (latest && pulse < 1f) {
-                drawCircle(WcBrandBlue.copy(alpha = 0.35f * (1f - pulse)), radius = 4.4f + 8f * pulse, center = pt)
+                drawCircle(WcBrandBlue.copy(alpha = 0.35f * (1f - pulse)), radius = outerDot + 6.5.dp.toPx() * pulse, center = pt)
             }
-            drawCircle(Color.White, radius = 4.4f * progress, center = pt)
-            drawCircle(if (latest) WcBrandViolet else WcBrandBlue, radius = 3.0f * progress, center = pt)
+            drawCircle(Color.White, radius = outerDot * progress, center = pt)
+            drawCircle(if (latest) WcBrandViolet else WcBrandBlue, radius = innerDot * progress, center = pt)
         }
     }
 }

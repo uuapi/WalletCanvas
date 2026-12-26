@@ -344,8 +344,11 @@ fun WcMetricTile(
         )
         if (!caption.isNullOrBlank()) {
             ApkUiKitText(caption, role = ApkUiTextRole.Note, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(6.dp))
+        } else {
+            // Without a caption the status tag still keeps the same breathing room under the number.
+            Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(6.dp))
         StatusTag(text = statusText, level = level)
     }
 }
@@ -561,13 +564,22 @@ fun WcTemplateSwatch(
         }
     }
     Box(modifier.clip(shape).background(WcBrandBrush)) {
-        image?.let {
-            Image(
-                bitmap = it,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
-            )
+        // Swatches render off the main thread, so fade each one in over the brand placeholder
+        // instead of popping it onto the tile; reduced motion snaps straight to the final frame.
+        Crossfade(
+            targetState = image,
+            animationSpec = tween(durationMillis = motionDuration(220), easing = FastOutSlowInEasing),
+            label = "templateSwatch",
+            modifier = Modifier.fillMaxSize(),
+        ) { art ->
+            if (art != null) {
+                Image(
+                    bitmap = art,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }

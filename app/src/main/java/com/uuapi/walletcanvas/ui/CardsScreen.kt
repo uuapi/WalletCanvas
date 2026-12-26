@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Column as FColumn
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -404,7 +405,10 @@ private fun CardEntry(ui: CardsUi, config: BridgeConfig, entry: SeenEntry) {
                         )
                     }
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         InfoPill(kindShort(kind), icon = kindIcon(kind))
                         card?.tag?.takeIf { it.isNotBlank() }?.let { InfoPill("#$it") }
                         if (card?.hidden == true) InfoPill("已隐藏", icon = R.drawable.ic_ui_lock)

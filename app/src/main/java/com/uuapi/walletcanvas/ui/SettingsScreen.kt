@@ -4,9 +4,19 @@ import com.uuapi.walletcanvas.R
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.uuapi.apkuikit.ApkUiKitText
@@ -42,6 +54,8 @@ import com.uuapi.apkuikit.SettingsActionRow
 import com.uuapi.apkuikit.SettingsSwitchRow
 import com.uuapi.apkuikit.StyleIcon
 import com.uuapi.apkuikit.ToastHostState
+import com.uuapi.apkuikit.motionDuration
+import com.uuapi.apkuikit.motionEnabled
 import com.uuapi.apkuikit.theme.StatusLevel
 import com.uuapi.walletcanvas.BuildConfig
 import com.uuapi.walletcanvas.core.model.ApplyResult
@@ -318,34 +332,13 @@ fun LazyListScope.SettingsScreen(
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PRIVACY_COLORS.forEach { (color, label) ->
-                        val selected = currentColor == color
-                        FColumn(
-                            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable {
-                                runAction { coordinator.setPrivacyColor(color) }
-                            }.padding(vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                Modifier.size(38.dp).clip(CircleShape).background(Color(color))
-                                    .border(
-                                        width = if (selected) 3.dp else 1.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                        shape = CircleShape,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (selected) {
-                                    StyleIcon(
-                                        icon = R.drawable.ic_ui_check,
-                                        contentDescription = "当前颜色",
-                                        modifier = Modifier.size(18.dp),
-                                        tint = Color.White,
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(5.dp))
-                            ApkUiKitText(label, role = ApkUiTextRole.Note, maxLines = 1, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        PrivacyColorSwatch(
+                            color = color,
+                            label = label,
+                            selected = currentColor == color,
+                            onClick = { runAction { coordinator.setPrivacyColor(color) } },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -445,3 +438,76 @@ fun LazyListScope.SettingsScreen(
         )
     }
 }
+
+/**
+ * Privacy-card colour swatch: springs down on press, lifts and grows a tinted ring when it is the
+ * active colour, and fades its check mark in. Reduced motion snaps between the two states.
+ */
+@Composable
+private fun PrivacyColorSwatch(
+    color: Int,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = motionEnabled()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val select by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = tween(durationMillis = motionDuration(200), easing = FastOutSlowInEasing),
+        label = "privacySelect",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && motion) 0.92f else 1f + 0.06f * select,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        label = "privacyScale",
+    )
+    val ringColor by animateColorAsState(
+        targetValue = if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.7f),
+        animationSpec = tween(durationMillis = motionDuration(200)),
+        label = "privacyRing",
+    )
+    val ringWidth by animateDpAsState(
+        targetValue = if (selected) 2.5.dp else 1.dp,
+        animationSpec = tween(durationMillis = motionDuration(200)),
+        label = "privacyRingWidth",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) scheme.primary else scheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = motionDuration(200)),
+        label = "privacyLabel",
+    )
+    FColumn(
+        modifier.clip(RoundedCornerShape(14.dp))
+            .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(38.dp).graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(CircleShape).background(Color(color))
+                .border(width = ringWidth, color = ringColor, shape = CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            StyleIcon(
+                icon = R.drawable.ic_ui_check,
+                contentDescription = if (selected) "当前颜色" else null,
+                modifier = Modifier.size(18.dp).graphicsLayer {
+                    alpha = select
+                    scaleX = 0.6f + 0.4f * select
+                    scaleY = 0.6f + 0.4f * select
+                },
+                tint = Color.White,
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        ApkUiKitText(label, role = ApkUiTextRole.Note, maxLines = 1, color = labelColor)
+    }
+}
+

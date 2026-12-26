@@ -83,6 +83,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+/** Target width of the live editor preview frames; export and apply still render full size. */
+private const val PREVIEW_WIDTH = 720
+
 private data class EditorSnapshot(
     val templateId: String,
     val photoPath: String?,
@@ -359,7 +362,9 @@ fun DesignEditorScreen(
         } else {
             val spec = currentSpec("preview", updatedAt = 0L)
             val bitmap = withContext(Dispatchers.IO) {
-                runCatching { ArtworkComposer.composeCard(spec, cardKey) }.getOrNull()
+                // 720px is plenty for the on-screen frame; composing at that width instead of full
+                // card resolution keeps slider drags responsive. Export still uses full size.
+                runCatching { ArtworkComposer.composeCard(spec, cardKey, targetWidth = PREVIEW_WIDTH) }.getOrNull()
             }
             preview = bitmap?.asImageBitmap()
         }

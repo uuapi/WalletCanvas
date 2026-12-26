@@ -64,6 +64,7 @@ import com.uuapi.apkuikit.StyleIcon
 import com.uuapi.apkuikit.StyleFilterChipRow
 import com.uuapi.apkuikit.StyleSearchField
 import com.uuapi.apkuikit.ToastHostState
+import com.uuapi.apkuikit.motionEnabled
 import com.uuapi.walletcanvas.R
 import com.uuapi.walletcanvas.core.library.CardLibrary
 import kotlinx.coroutines.Dispatchers
@@ -457,16 +458,24 @@ private fun decodeScaled(bytes: ByteArray, maxWidth: Int): Bitmap? {
 }
 
 
-/** Small rotating brand-coloured ring used as a lightweight loading indicator. */
+/**
+ * Small rotating brand-coloured ring used as a lightweight loading indicator. It stays still
+ * (the icon alone still reads as busy next to the loading copy) when motion is reduced.
+ */
 @Composable
 internal fun WcSpinner(size: Int = 22, color: Color = MaterialTheme.colorScheme.onPrimary) {
-    val transition = rememberInfiniteTransition(label = "wc-spinner")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-        label = "wc-spinner-angle",
-    )
+    val angle = if (motionEnabled()) {
+        val transition = rememberInfiniteTransition(label = "wc-spinner")
+        val a by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+            label = "wc-spinner-angle",
+        )
+        a
+    } else {
+        0f
+    }
     StyleIcon(
         icon = R.drawable.ic_ui_refresh,
         contentDescription = null,
