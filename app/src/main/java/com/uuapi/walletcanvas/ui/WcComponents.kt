@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -324,8 +325,10 @@ private fun cardArtKey(spec: DesignSpec, cardKey: String): String =
     ).joinToString("|")
 
 /**
- * Card-art thumbnail for [spec] rendered off the main thread and cached. A null spec shows a
- * neutral "original card" placeholder instead.
+ * Card-art thumbnail for [spec] rendered off the main thread and cached. When [spec] is null
+ * (the card is not skinned) and [originalUrl] is given, the card's original Wallet artwork is
+ * loaded from that URL instead; until it arrives (or when it cannot be fetched) a neutral
+ * placeholder is shown.
  */
 @Composable
 fun WcCardArt(
@@ -333,12 +336,23 @@ fun WcCardArt(
     cardKey: String,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(14.dp),
+    originalUrl: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val key = spec?.let { cardArtKey(it, cardKey) }
+    val context = LocalContext.current
+    val originalKey = originalUrl?.takeIf { spec == null && it.isNotBlank() }?.let { "orig|" + OriginalArt.keyFor(it) }
+    val key = spec?.let { cardArtKey(it, cardKey) } ?: originalKey
     val image by produceState<ImageBitmap?>(initialValue = key?.let { WcCardArtCache.get(it) }, key1 = key) {
+        // produceState keeps its state across key changes, so drop the previous key's image first:
+        // otherwise a freshly skinned card would keep showing its original artwork (and vice versa).
+        value = key?.let { WcCardArtCache.get(it) }
         if (key != null && value == null) {
-            val loaded = withContext(Dispatchers.Default) { runCatching { renderCardThumb(spec!!, cardKey) }.getOrNull() }
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (spec != null) renderCardThumb(spec, cardKey)
+                    else OriginalArt.load(context.applicationContext, originalUrl.orEmpty())
+                }.getOrNull()
+            }
             if (loaded != null) {
                 WcCardArtCache.put(key, loaded)
                 value = loaded

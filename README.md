@@ -244,7 +244,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 | 页面 | 内容 |
 |---|---|
 | **状态** | 标题与「重新检测」；`AuroraBackground` 极光结论卡（`StatusTag` + 结论 + 最近一次 `status.message`，Wallet 更新且位点失效时顶部告警）；2×2 指标瓦片（ROOT / 卡面入口（已就绪 / 待处理）/ 已套卡面 / 已识别卡面（按 `sha256` 去重），指标与检查项由一次 `su` 批量读回的界面快照驱动）；「检查项」`GroupCard`（Root 权限 / LSPosed 注入 / 卡面入口 / 替换命中次数与最近 URL / Wallet 版本）；「命中趋势」迷你折线图；「反馈」`GroupCard`（记录 / 分享 / 复制诊断报告、最近状态更新、重启 Wallet、清空已识别 URL、一键修复） |
-| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计（先选模板与槽位）、一键隐私素卡；已识别卡片区含 **`StyleSearchField` 搜索**（URL / 摘要 / 上下文 / 标签）、**`SegmentedTabs` 状态筛选**（全部 / 已换肤 / 原图）与 **`StyleChip` 标签筛选行**；卡片列表（类型标签、`sha256` 前 12 位、`context`、`#标签`、已隐藏 / 轮换标记、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 回退 / 还原」）；`StyleBottomSheet` 含推荐模板、单卡隐藏开关、槽位选择、10 套模板网格、素材库入口、自定义设计入口、标签与多设计轮换 |
+| **卡片** | 标题「从 Google Wallet 识别到 N 张卡面」与「重新扫描」；批量套用内置设计（先选模板与槽位）、一键隐私素卡；已识别卡片区含 **`StyleSearchField` 搜索**（URL / 摘要 / 上下文 / 标签）、**`SegmentedTabs` 状态筛选**（全部 / 已换肤 / 原图）与 **`StyleChip` 标签筛选行**；卡片列表（类型标签、`sha256` 前 12 位、`context`、`#标签`、已隐藏 / 轮换标记、列表/刷卡已映射设计、「已换肤 / 原图」`StatusTag`、「选择卡面 / 回退 / 还原」；未套用设计的卡片不再显示占位图标，而是通过 `OriginalArt` 从该卡的原卡面 URL 下载缩略图并缓存在 App 私有 `cacheDir/originals/`，失败时回退占位图）；`StyleBottomSheet` 含推荐模板、单卡隐藏开关、槽位选择、10 套模板网格、素材库入口、自定义设计入口、标签与多设计轮换 |
 | **时间线** | 「清空本地时间线」；最近事件列表（标题、`TimelineKind` 标签、详情、时间），记录换肤、还原、备份与状态变更，最多保留 200 条 |
 | **设置** | 顶部模块状态卡（`StatusTag` + 包名 + `BuildConfig.VERSION_NAME`）；分区卡：外观（外观与配色）、自动化（自动适配卡面入口 / 隐私素卡 / 新卡自动套肤 / 自愈巡检 / 自动本地备份）、场景规则（深色自动换肤 / 每天定时 / 周末定时 / 每日轮换 / 充电中换肤 / 低电量换肤）、隐私与安全（应用锁 / 防截屏 / 隐私素卡颜色）、数据（设计管理 / 导出备份文件 / 导入备份文件 / 配置快照到时间线 / 单次写入缓存 OneShot / 立即自愈巡检 / 还原全部原图并卸载） |
 
@@ -502,7 +502,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 | 项 | 现状 |
 |---|---|
-| 单元测试 | 5 个 JVM 测试类共 **45 个用例**：`ArtworkKeysTest`（13，摘要 / 规范化 / 自动位点签名去重 / `artworkHash`）、`CardLibraryTest`（3）、`AutoHookSitesTest`（3，位点签名去重）、`ArtworkResponderTest`（14，槽位与回退、规范化键与旧原始键映射、accent 哈希、禁用 / 隐藏卡、全局模式、自动套肤范围、轮换与规则、无 PNG / 非 http 放行、`observe` 记录范围）、`BridgeStoreTest`（12，配置 / 状态 JSON 往返、界面快照批读与回退、seen 压缩与 limit、探测缓存往返 / 负缓存 / 旧版本拒绝、PNG URI 缓存失效）；JVM 单测启用 `returnDefaultValues` 并使用真实 `org.json` 依赖 |
+| 单元测试 | 5 个 JVM 测试类共 **45 个用例**（`OriginalArt` 的原卡面下载依赖真实网络与 Android `BitmapFactory`，未纳入 JVM 单测）：`ArtworkKeysTest`（13，摘要 / 规范化 / 自动位点签名去重 / `artworkHash`）、`CardLibraryTest`（3）、`AutoHookSitesTest`（3，位点签名去重）、`ArtworkResponderTest`（14，槽位与回退、规范化键与旧原始键映射、accent 哈希、禁用 / 隐藏卡、全局模式、自动套肤范围、轮换与规则、无 PNG / 非 http 放行、`observe` 记录范围）、`BridgeStoreTest`（12，配置 / 状态 JSON 往返、界面快照批读与回退、seen 压缩与 limit、探测缓存往返 / 负缓存 / 旧版本拒绝、PNG URI 缓存失效）；JVM 单测启用 `returnDefaultValues` 并使用真实 `org.json` 依赖 |
 | 静态检查 | CI 运行 `lintDebug`，当前 **0 error / 0 warning**（仅 `ActivityThread` 反射与 Wallet 私有目录绝对路径两处按设计所需，用定向 `@SuppressLint` 标注） |
 | 体积 | R8 + `shrinkResources` 后 Release APK 约 **4.8 MB**（keep 规则只保留 `XposedMain`、`libxposed.**`、`hook.**`） |
 | 产物断言 | CI 在签名前校验 APK 含 `META-INF/xposed/{java_init.list,module.prop,scope.list}` 且 dex 中存在 `com/uuapi/walletcanvas/XposedMain`，防止 R8 裁剪导致「装上但没有任何 Hook」 |
@@ -691,6 +691,7 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 - [x] **0.1.13**：自动探测卡面入口（解析 `classes*.dex` 结构定位图片请求构建器，默认开启、带版本缓存与反射校验），App 位点页只读展示自动探测结果，手动位点降级为兜底
 - [x] **0.1.14**：界面不再展示 Hook 位点（移除位点编辑器、「推荐位点」卡片及状态页 / 卡片页 / 设置页 / 小组件中的类名与位点数文案，删除 `ACTION_OPEN_HOOK` 快捷方式），自动适配开关移入「自动化」；修复探测缓存部分失效时不重扫、候选上限在反射确认前被占满的问题
 - [x] **0.1.15**：Hook 热路径减负（URL → 卡身份摘要 LRU 缓存、PNG 校验按文件 stamp 缓存、计数 flush 异步落盘、特殊图路径统一走 `BridgeStore.artworkUri`）；修复 `observe` 位点触发自动套肤；探测缓存升级 v3（`walletStamp` 命中即复用，含空列表负缓存）；「已识别卡面」按 `sha256` 去重；界面快照单次 `su` 批读并失败回退；新增 24 个单测（共 45 个）；清理未用代码 / 资源与 KTX 迁移，`lintDebug` 归零
+- [x] **0.1.16**：未套用卡面时在「卡片」列表与「选择卡面」面板显示原卡面缩略图（`OriginalArt`：从原卡面 URL 下载、规范化 URL 键磁盘缓存、进程内 LRU、失败回退占位图，不影响换肤 / 还原）
 - [ ] **M1**：原卡徽标区域手动框选；贴纸内置素材库
 - [ ] **M2**：中英双语界面（文案抽取到 `strings.xml` + `values-en`）
 - [ ] **M3**：差异化能力（F1–F9 / U1–U6）：品牌基因保留换肤增强、场景化自动换肤扩展、相似卡防混淆增强

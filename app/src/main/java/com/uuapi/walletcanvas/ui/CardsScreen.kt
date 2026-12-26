@@ -384,6 +384,7 @@ private fun CardEntry(ui: CardsUi, config: BridgeConfig, entry: SeenEntry) {
                     spec = previewSpec,
                     cardKey = entry.sha256,
                     modifier = Modifier.width(104.dp),
+                    originalUrl = entry.url,
                 )
                 Spacer(Modifier.width(12.dp))
                 FColumn(Modifier.weight(1f)) {
@@ -495,6 +496,7 @@ internal fun CardsOverlays(ui: CardsUi) {
                         spec = config?.let { previewSpec(it, currentCard) },
                         cardKey = card.sha256,
                         modifier = Modifier.width(128.dp),
+                        originalUrl = card.url,
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {

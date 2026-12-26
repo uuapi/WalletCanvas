@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.16
+
+- **未套用卡面时预览原卡面**：以前未套用设计的卡片（含已还原 / 已禁用 / 仅隐藏）在「卡片」列表与「选择卡面」面板里只显示灰色占位图标，看不到卡片原本的样子。现在 `WcCardArt` 在 `spec == null` 且拿到 `originalUrl` 时，通过新增的 `OriginalArt` 加载器下载该卡的原卡面（即 `seen.json` 里记录、Wallet 实际加载的卡面 URL），解码为 420px 宽的缩略图：文件缓存在 App 私有 `cacheDir/originals/<sha256(canonicalUrl)>.img`，进程内另有 24 条 LRU；下载失败时先回退原始 URL → 规范化 URL（去掉 `=w480` 等尺寸后缀与易变 query），仍失败则保留占位图并记住失败状态，列表滚动不会反复重试；缓存目录超过 300 个文件时按最后修改时间清理最旧的。列表缩略图与选择面板里的「当前卡面预览」都生效，「未套用时显示 Wallet 原图」的说明与显示一致。
+- 原卡面来自网络下载，因此首次显示需要联网；未联网、URL 已过期或请求失败时继续显示原来的占位图，不影响换肤与还原流程。
+
 ## 0.1.15
 
 - **Hook 热路径减负**：`ArtworkResponder` 新增 URL → 卡身份摘要（规范化 / 原始两种键）的 256 条 LRU 缓存，一次卡面加载经过多个 setter 时不再重复做 `canonicalize` 与 SHA-256；`artworks/*.png` 的 PNG 校验结果按文件 stamp（修改时间 + 大小）缓存在 `BridgeStore`，命中时不再重复读文件头；命中计数 `flushCounters()` 改为投递到 `seen.json` 的单线程写入队列执行，不再在决策线程上写 `status.json`；隐私 / 演示 / 单卡隐藏的特殊图统一经 `BridgeStore.artworkUri()` 解析，Hook 侧不再自行拼接绝对路径。
