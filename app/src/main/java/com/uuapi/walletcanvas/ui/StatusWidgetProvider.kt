@@ -30,12 +30,12 @@ class StatusWidgetProvider : AppWidgetProvider() {
                     append(
                         when (status.state) {
                             "active" ->
-                                if (status.replaceSites > 0) "Hook 已挂载 · ${status.replaceSites} 个位点"
-                                else "已挂载位点，但无可替换入口"
-                            "observing" -> "仅观察位点 · 未替换卡面"
-                            "unconfigured" -> "尚未配置卡面入口"
-                            "loading" -> "正在定位卡面入口"
-                            "failed" -> "未挂载位点"
+                                if (status.replaceSites > 0) "卡面替换生效中"
+                                else "正在准备卡面入口"
+                            "observing" -> "正在定位卡面入口"
+                            "unconfigured" -> "打开 Wallet 后自动适配"
+                            "loading" -> "正在准备卡面入口"
+                            "failed" -> "卡面入口适配失败"
                             else -> "等待 Wallet 进程状态"
                         },
                     )

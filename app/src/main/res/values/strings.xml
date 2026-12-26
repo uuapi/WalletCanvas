@@ -8,8 +8,6 @@
     <string name="sc_privacy_long">切换隐私素卡模式</string>
     <string name="sc_cards_short">卡片</string>
     <string name="sc_cards_long">打开卡片页</string>
-    <string name="sc_hook_short">Hook 位点</string>
-    <string name="sc_hook_long">配置 Hook 位点</string>
     <string name="widget_loading">读取中…</string>
     <string name="widget_toggle">切换隐私素卡</string>
 </resources>

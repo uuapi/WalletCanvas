@@ -70,12 +70,10 @@ import kotlinx.coroutines.withContext
 
 private const val ACTION_TOGGLE_PRIVACY = "com.uuapi.walletcanvas.ACTION_TOGGLE_PRIVACY"
 private const val ACTION_OPEN_CARDS = "com.uuapi.walletcanvas.ACTION_OPEN_CARDS"
-private const val ACTION_OPEN_HOOK = "com.uuapi.walletcanvas.ACTION_OPEN_HOOK"
 private const val KEY_UNLOCKED = "unlocked"
 
 private data class StartAction(
     val tab: Int = 0,
-    val openHook: Boolean = false,
     val togglePrivacy: Boolean = false,
     val recipeJson: String? = null,
 )
@@ -85,7 +83,6 @@ private fun parseStart(intent: Intent?): StartAction {
     return when (intent.action) {
         ACTION_TOGGLE_PRIVACY -> StartAction(togglePrivacy = true)
         ACTION_OPEN_CARDS -> StartAction(tab = 1)
-        ACTION_OPEN_HOOK -> StartAction(tab = 3, openHook = true)
         Intent.ACTION_VIEW -> {
             val data = intent.data
             if (data != null && data.scheme == "walletcanvas" && data.host == "recipe") {
@@ -188,7 +185,6 @@ class MainActivity : ComponentActivity() {
                 stateStore = stateStore,
                 appearancePrefs = prefs,
                 initialTab = start.tab,
-                openHookInitially = start.openHook,
                 recipeJson = start.recipeJson,
             )
         }
@@ -216,7 +212,6 @@ private fun WalletCanvasRoot(
     stateStore: StateStore,
     appearancePrefs: AppearancePrefs,
     initialTab: Int,
-    openHookInitially: Boolean,
     recipeJson: String?,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(initialTab) }
@@ -275,13 +270,12 @@ private fun WalletCanvasRoot(
             // status bar clock. Older versions already inset the content and report zero insets.
             PageColumn(Modifier.fillMaxSize().statusBarsPadding()) {
                 when (tab) {
-                    0 -> StatusScreen(bridge, coordinator, stateStore, revision, ::refresh, toast, onOpenHookSettings = { tab = 3 })
+                    0 -> StatusScreen(bridge, coordinator, stateStore, revision, ::refresh, toast)
                     1 -> CardsScreen(cardsUi)
                     2 -> TimelineScreen(stateStore, revision, ::refresh)
                     3 -> SettingsScreen(
                         bridge, coordinator, stateStore, appearancePrefs, revision,
                         onOpenAppearance = { showAppearance = true }, toast, ::refresh,
-                        showHookEditorInitially = openHookInitially,
                     )
                 }
             }
@@ -339,7 +333,7 @@ private fun WalletCanvasRoot(
                     WcHero(
                         eyebrow = "三步上手",
                         headline = "三步完成第一张卡面替换",
-                        message = "准备好 Hook 位点并识别到卡片后，就能在「卡片」页套用内置模板或自定义设计。",
+                        message = "识别到卡片后，就能在「卡片」页套用内置模板或自定义设计。",
                     )
                     Spacer(Modifier.height(14.dp))
                     WcGuideStep(
@@ -349,8 +343,8 @@ private fun WalletCanvasRoot(
                     )
                     WcGuideStep(
                         index = 2,
-                        title = "配置 Hook 位点",
-                        body = "打开一次 Google Wallet，模块会自动探测当前版本的图片加载入口；探测不到时再到「状态 → 配置 Hook 位点」手动补充。",
+                        title = "自动适配卡面入口",
+                        body = "打开一次 Google Wallet，模块会自动适配当前版本的卡面入口，无需手动设置。",
                     )
                     WcGuideStep(
                         index = 3,

@@ -102,7 +102,6 @@ fun LazyListScope.StatusScreen(
     revision: Int,
     onRefresh: () -> Unit,
     toast: ToastHostState,
-    onOpenHookSettings: () -> Unit,
 ) {
     item(key = "status") {
         val context = androidx.compose.ui.platform.LocalContext.current
@@ -149,27 +148,39 @@ fun LazyListScope.StatusScreen(
         }
         val conclusion = when {
             snap.walletUpdateWarning ->
-                "Google Wallet 已更新（${snap.previousWalletVersion} → ${snap.walletVersionName}），请重新配置位点"
-            status.state == "active" && status.replaceSites > 0 -> "Hook 已挂载，卡面替换生效中"
-            status.state == "active" -> "已挂载 Hook，但没有可替换卡面的入口"
-            status.state == "observing" -> "仅挂载了观察位点：只记录 URL，尚未替换卡面"
-            status.state == "unconfigured" -> "尚未配置卡面入口，请开启自动探测或手动填写位点"
-            status.state == "loading" -> "正在定位 Wallet 卡面入口"
-            status.state == "failed" -> "未能挂载卡面入口，请检查卡面入口位点"
-            else -> "尚未收到 Hook 进程状态，请打开一次 Google Wallet"
+                "Google Wallet 已更新（${snap.previousWalletVersion} → ${snap.walletVersionName}），重新打开即可自动适配"
+            status.state == "active" && status.replaceSites > 0 -> "卡面替换生效中"
+            status.state == "active" -> "卡面入口正在准备中，请稍候"
+            status.state == "observing" -> "正在定位卡面入口，浏览一次 Google Wallet 即可完成"
+            status.state == "unconfigured" -> "打开一次 Google Wallet，模块会自动准备卡面入口"
+            status.state == "loading" -> "正在准备卡面入口"
+            status.state == "failed" -> "当前 Wallet 版本暂未适配，请重新打开 Wallet 再试"
+            else -> "尚未收到模块状态，请打开一次 Google Wallet"
+        }
+        // User-facing summary derived from state only; status.message carries hook-side details
+        // (site counts, observer notes) that belong in the diagnostic report, not the main UI.
+        val statusLine = when {
+            snap.walletUpdateWarning -> "新版本首次打开时会自动重新适配卡面入口，无需手动设置"
+            status.state == "active" && status.replaceSites > 0 -> "卡面入口已就绪，已套用的卡片会自动显示所选设计"
+            status.state == "active" -> "正在准备卡面入口，稍后重新打开 Wallet 即可"
+            status.state == "observing" -> "还没定位到卡面入口，打开并浏览一次 Google Wallet 后会自动完成"
+            status.state == "unconfigured" -> "打开一次 Google Wallet，模块会自动完成设置"
+            status.state == "loading" -> "正在准备卡面入口…"
+            status.state == "failed" -> "当前 Wallet 版本未能自动适配，可以重新打开 Wallet 再试，或复制诊断报告反馈"
+            else -> "等待 Wallet 进程回报状态"
         }
 
         WcHero(
             eyebrow = "运行诊断",
             headline = conclusion,
-            message = status.message.ifBlank { "等待 Wallet 进程回报状态" },
+            message = statusLine,
             level = level,
             modifier = Modifier.padding(horizontal = 16.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HeroStat("${status.resolveCount}", "次解析")
                 HeroStat("${status.hitCount}", "次命中")
-                HeroStat("${status.hookSites}", "个挂载点")
+                HeroStat("${if (status.replaceSites > 0) "就绪" else "待处理"}", "卡面入口")
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -187,14 +198,10 @@ fun LazyListScope.StatusScreen(
             WcMetricTile(
                 icon = R.drawable.ic_ui_code,
                 label = "卡面入口",
-                value = "${status.replaceSites}",
-                statusText = if (status.replaceSites > 0) "就绪" else "待处理",
+                value = if (status.replaceSites > 0) "已就绪" else "待处理",
+                statusText = if (status.replaceSites > 0) "正常" else "待处理",
                 level = if (status.replaceSites > 0) StatusLevel.OK else StatusLevel.WARN,
-                caption = if (status.hookSites > status.replaceSites) {
-                    "${status.hookSites - status.replaceSites} 个观察位点"
-                } else {
-                    "可替换卡面的位点"
-                },
+                caption = if (status.replaceSites > 0) "自动适配当前 Wallet 版本" else "打开 Wallet 后自动适配",
                 modifier = Modifier.weight(1f),
             )
         }
@@ -225,19 +232,17 @@ fun LazyListScope.StatusScreen(
         GroupCard {
             WcCheckRow("Root 权限", rootOk, "App 侧写入共享桥与停止 Wallet 所必需")
             RowDivider()
-            WcCheckRow("LSPosed 注入", status.state != "idle", status.message.ifBlank { "打开一次 Google Wallet 后自动回报" })
+            WcCheckRow("LSPosed 注入", status.state != "idle", if (status.state != "idle") "模块已注入 Google Wallet" else "打开一次 Google Wallet 后自动回报")
             RowDivider()
             WcCheckRow(
                 "卡面入口",
                 status.replaceSites > 0,
                 when {
-                    status.replaceSites > 0 ->
-                        "已挂载 ${status.replaceSites} 个可替换位点" +
-                            (if (status.autoSites.isNotEmpty()) " · 自动探测 ${status.autoSites.size} 个" else "") +
-                            if (status.hookSites > status.replaceSites) " · ${status.hookSites - status.replaceSites} 个观察位点" else ""
-                    status.state == "observing" -> "仅挂载观察位点，只记录 URL，不会替换卡面"
-                    status.state == "unconfigured" -> "尚未配置：在设置中开启自动探测，或手动填写 hookSignatures"
-                    else -> "打开一次 Google Wallet 后自动探测；也可手动填写"
+                    status.replaceSites > 0 -> "已自动适配当前 Wallet 版本"
+                    status.state == "observing" -> "已连接，浏览一次 Wallet 卡片即可完成定位"
+                    status.state == "unconfigured" -> "打开一次 Google Wallet 后自动完成"
+                    status.state == "loading" -> "正在准备卡面入口…"
+                    else -> "打开一次 Google Wallet 后自动适配"
                 },
             )
             RowDivider()
@@ -253,7 +258,7 @@ fun LazyListScope.StatusScreen(
                 !snap.walletUpdateWarning,
                 when {
                     snap.walletUpdateWarning ->
-                        "已从 ${snap.previousWalletVersion} 更新到 ${snap.walletVersionName}，旧位点可能失效"
+                        "已从 ${snap.previousWalletVersion} 更新到 ${snap.walletVersionName}，重新打开 Wallet 即可自动适配"
                     !snap.walletVersionName.isNullOrBlank() -> "已安装 ${snap.walletVersionName}"
                     status.walletVersion.isNotBlank() -> status.walletVersion
                     else -> "未知"
@@ -274,42 +279,13 @@ fun LazyListScope.StatusScreen(
             }
         }
 
-        if (status.suggestedSites.isNotEmpty()) {
-            SectionHeader("推荐位点（来自自动位点调用栈）")
-            GroupCard {
-                status.suggestedSites.forEachIndexed { index, site ->
-                    if (index > 0) RowDivider()
-                    SettingsActionRow(
-                        icon = R.drawable.ic_ui_add,
-                        title = "采用 ${site.className.substringAfterLast('.')}#${site.methodName}",
-                        summary = "(${site.parameterTypes.joinToString(",")}) · urlArgIndex=${site.urlArgIndex}",
-                        onClick = { runAction { coordinator.addHookSignatures(listOf(site)) } },
-                    )
-                }
-                RowDivider()
-                SettingsActionRow(
-                    icon = R.drawable.ic_ui_select_all,
-                    title = "全部采用（${status.suggestedSites.size} 个）",
-                    summary = "写入 hookSignatures 并停止 Wallet，重新打开后生效；之后可关闭自动探测开关",
-                    onClick = { runAction { coordinator.addHookSignatures(status.suggestedSites) } },
-                )
-            }
-        }
-
         SectionHeader("快捷操作")
         GroupCard {
             SettingsActionRow(
                 icon = R.drawable.ic_ui_refresh,
                 title = "重新检测",
-                summary = "读取最新 Hook 状态与已识别卡面",
+                summary = "读取最新模块状态与已识别卡面",
                 onClick = onRefresh,
-            )
-            RowDivider()
-            SettingsActionRow(
-                icon = R.drawable.ic_ui_code,
-                title = "配置 Hook 位点",
-                summary = "查看自动探测到的位点，或手动补充位点（兜底）",
-                onClick = onOpenHookSettings,
             )
             RowDivider()
             SettingsActionRow(
@@ -342,7 +318,7 @@ fun LazyListScope.StatusScreen(
             SettingsActionRow(
                 icon = R.drawable.ic_ui_report,
                 title = "记录诊断报告",
-                summary = "含 root / Hook 状态 / 挂载点 / 最近卡面数量（已脱敏）",
+                summary = "含 root / 运行状态 / 最近卡面数量（已脱敏）",
                 onClick = {
                     val report = buildReport(status, config, rootOk, seenCount, snap.walletVersionName)
                     stateStore.addEvent(TimelineKind.STATUS, "诊断报告", report)

@@ -229,7 +229,7 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
             eyebrow = if (snap?.config?.globalMode == "privacy") "隐私素卡模式开启" else "卡面库",
             headline = if (seenCount == 0) "还没有识别到卡片" else "已换肤 $mappedCount / $seenCount 张",
             message = if (seenCount == 0) {
-                "打开一次 Google Wallet 浏览卡片，或检查 Hook 状态与位点配置"
+                "打开一次 Google Wallet 浏览卡片，模块会自动识别卡面"
             } else {
                 "其余 ${seenCount - mappedCount} 张保持原图；点开任意卡片可套用内置模板或自定义设计"
             },
@@ -333,7 +333,7 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
                 GroupBlockColumn(Modifier.fillMaxWidth().padding(18.dp)) {
                     ApkUiKitText("还没有识别到卡片", role = ApkUiTextRole.ActionLabel)
                     Spacer(Modifier.height(4.dp))
-                    ApkUiKitText("请先打开一次 Google Wallet 浏览卡片，或检查 Hook 状态与位点配置", role = ApkUiTextRole.Note)
+                    ApkUiKitText("请先打开一次 Google Wallet 浏览卡片，模块会自动识别卡面", role = ApkUiTextRole.Note)
                 }
             }
         }

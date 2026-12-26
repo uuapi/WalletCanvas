@@ -81,7 +81,6 @@ fun LazyListScope.SettingsScreen(
     onOpenAppearance: () -> Unit,
     toast: ToastHostState,
     onRefresh: () -> Unit,
-    showHookEditorInitially: Boolean = false,
 ) {
     item(key = "settings") {
         val snapshot by rememberLoaded(revision) { loadSettingsSnapshot(bridge) }
@@ -89,7 +88,6 @@ fun LazyListScope.SettingsScreen(
         val context = LocalContext.current
         var busy by remember { mutableStateOf(false) }
         var showRestoreAll by remember { mutableStateOf(false) }
-        var showHookEditor by remember { mutableStateOf(showHookEditorInitially) }
         var showOneShot by remember { mutableStateOf(false) }
         var showDesignManager by remember { mutableStateOf(false) }
         // StateStore properties are plain SharedPreferences reads, not Compose state: mirror them
@@ -147,11 +145,11 @@ fun LazyListScope.SettingsScreen(
 
         val statusTag = when (status.state) {
             "active" -> if (status.replaceSites > 0) "模块已激活" to StatusLevel.OK else "无可替换入口" to StatusLevel.WARN
-            "observing" -> "仅挂载观察位点" to StatusLevel.WARN
-            "unconfigured" -> "尚未配置卡面入口" to StatusLevel.WARN
-            "loading" -> "正在加载 Hook" to StatusLevel.INFO
-            "failed" -> "卡面入口挂载失败" to StatusLevel.WARN
-            else -> "等待 Hook 状态" to StatusLevel.WARN
+            "observing" -> "正在定位卡面入口" to StatusLevel.INFO
+            "unconfigured" -> "等待自动适配卡面入口" to StatusLevel.INFO
+            "loading" -> "正在准备卡面入口" to StatusLevel.INFO
+            "failed" -> "卡面入口适配失败" to StatusLevel.WARN
+            else -> "等待模块状态" to StatusLevel.WARN
         }
         WcHero(
             eyebrow = statusTag.first,
@@ -170,26 +168,17 @@ fun LazyListScope.SettingsScreen(
                 onClick = onOpenAppearance,
             )
         }
-        SectionHeader("Hook 位点")
+        SectionHeader("自动化")
         GroupCard {
-            SettingsActionRow(
-                icon = R.drawable.ic_ui_code,
-                title = "卡面入口位点",
-                summary = "自动探测结果与手动位点（兜底）· 当前手动 ${config.hookSignatures.count { it.enabled }} 个",
-                onClick = { showHookEditor = true },
-            )
-            RowDivider()
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_search,
-                title = "自动探测卡面入口",
-                summary = "按当前 Wallet 安装包的类结构定位图片加载入口（兼容 R8 混淆），重开 Wallet 自动挂载；关闭后只用下方手动位点",
+                title = "自动适配卡面入口",
+                summary = "按当前 Wallet 版本自动定位并挂载卡面入口（兼容 R8 混淆），通常保持开启即可",
                 checked = config.autoImageLoaderHook,
             ) { enabled ->
                 runAction { coordinator.setAutoImageLoaderHook(enabled) }
             }
-        }
-        SectionHeader("自动化")
-        GroupCard {
+            RowDivider()
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_lock,
                 title = "隐私素卡模式",
@@ -233,7 +222,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_brightness,
                 title = "深色自动换肤",
-                summary = "系统夜间模式时全部卡片切换为内置 Carbon 设计（由 Hook 进程判定）",
+                summary = "系统夜间模式时全部卡片切换为内置 Carbon 设计",
                 checked = config.rules.any { it.trigger == "dark_mode" && it.enabled },
             ) { enabled ->
                 runAction { coordinator.setDarkModeRule(enabled) }
@@ -371,7 +360,7 @@ fun LazyListScope.SettingsScreen(
             SettingsActionRow(
                 icon = R.drawable.ic_ui_download,
                 title = "导出备份文件",
-                summary = "把完整 config.json（卡片 / 设计 / 规则 / 位点）保存为 JSON 文件",
+                summary = "把完整配置（卡片 / 设计 / 规则）保存为 JSON 文件",
                 onClick = { exportLauncher.launch("walletcanvas-backup.json") },
             )
             RowDivider()
@@ -424,10 +413,6 @@ fun LazyListScope.SettingsScreen(
             )
         }
         Spacer(Modifier.height(104.dp))
-
-        if (showHookEditor) {
-            HookSignatureScreen(bridge, coordinator, toast, onDismiss = { showHookEditor = false }, onRefresh = onRefresh)
-        }
 
         if (showOneShot) {
             OneShotScreen(bridge, toast, onDismiss = { showOneShot = false })

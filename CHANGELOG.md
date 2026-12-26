@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.14
+
+- **界面不再展示 Hook 位点**：删除手动位点编辑器 `HookSignatureScreen.kt` 与 `ACTION_OPEN_HOOK` 快捷方式（`shortcuts.xml` / `strings.xml` 同步清理）；设置页移除「Hook 位点」分区，原「自动探测卡面入口」开关改名「自动适配卡面入口」并移入「自动化」组；状态页移除「推荐位点」卡片与「配置 Hook 位点」入口，结论 / 指标 / 检查项改为「就绪 / 待处理」等面向用户的状态，不再显示位点数、观察位点、类名与方法名；卡片页空状态、桌面小组件、时间线（`HOOK → 适配`）、设置页说明与诊断入口文案统一去掉「Hook / 位点」措辞。底层 `hookSignatures` / `suggestedSites` / `autoSites` 字段与诊断报告保留。
+- **修复探测缓存部分失效时不重扫**：`WalletArtHook.install` 原先只要缓存里还剩任意一个可解析位点就整份复用；现在要求 `rawCached.isNotEmpty() && cached.size == rawCached.size` 才复用，否则重新扫描 dex 并把结果（含空列表）写回 `auto-hooks.json`，日志 `auto probe: N cached site(s) stale, rescanning`。
+- **修复探测候选上限过早截断**：`AutoHookSites.probe` 改为在反射确认候选类之后才计入 `MAX_CANDIDATES = 8`，避免无法加载或不合格的候选提前占满上限。
+- README / M0 探针指南同步：界面不再提供位点编辑，兜底改为直接编辑 `config.json` 的 `hookSignatures`。
+
 ## 0.1.13
 
 - 自动探测卡面入口（默认开启，~autoImageLoaderHook~ 默认值改为 ~true~，旧配置显式 ~false~ 的保持关闭）：~AutoHookSites.probe()~ 读取 Wallet 进程 APK 的 ~classes*.dex~，按结构筛选同时具备 ~(Object) → 自身~、~(String) → 自身~ 模型 setter 与 ~ImageView~ 参数（strict）或 ~Bitmap~ / ~Drawable~ setter（relaxed）的图片请求构建器，反射确认后对其所有 Object / String setter 挂载 ~arg~ 位点（Object 在前，~context = auto~）。新增纯 Kotlin 最小 DEX 读取器 ~DexClasses.kt~（~apkPaths~ / ~findCandidates~ / ~descriptorToName~），不引入 DexKit、不在代码中固化任何混淆名。

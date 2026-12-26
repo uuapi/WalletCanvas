@@ -118,9 +118,11 @@ object AutoHookSites {
             strict += found.strict
             relaxed += found.relaxed
         }
-        val descriptors = (if (strict.isNotEmpty()) strict else relaxed).take(MAX_CANDIDATES)
+        val descriptors = if (strict.isNotEmpty()) strict else relaxed
         val specs = mutableListOf<HookSignatureSpec>()
+        var accepted = 0
         for (descriptor in descriptors) {
+            if (accepted >= MAX_CANDIDATES) break
             val className = DexClasses.descriptorToName(descriptor) ?: continue
             val clazz = runCatching { Class.forName(className, false, classLoader) }.getOrNull() ?: continue
             if (clazz.isInterface || !Modifier.isPublic(clazz.modifiers) || Modifier.isAbstract(clazz.modifiers)) continue
@@ -134,6 +136,7 @@ object AutoHookSites {
             val objSetters = methods.filter { setter(it, Any::class.java) }
             val strSetters = methods.filter { setter(it, String::class.java) }
             if (objSetters.isEmpty() || strSetters.isEmpty()) continue
+            accepted++
             // Object setters first: they accept both String and Uri models and are the path the
             // String / typed overloads delegate to.
             for (m in objSetters + strSetters) {

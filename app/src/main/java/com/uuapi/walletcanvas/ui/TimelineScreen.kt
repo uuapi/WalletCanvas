@@ -46,7 +46,7 @@ private fun styleOf(kind: TimelineKind): TimelineStyle = when (kind) {
     TimelineKind.DETECT -> TimelineStyle("探测", R.drawable.ic_ui_search, StatusLevel.INFO)
     TimelineKind.STATUS -> TimelineStyle("状态", R.drawable.ic_ui_report, StatusLevel.UNKNOWN)
     TimelineKind.BACKUP -> TimelineStyle("备份", R.drawable.ic_ui_download, StatusLevel.INFO)
-    TimelineKind.HOOK -> TimelineStyle("位点", R.drawable.ic_ui_code, StatusLevel.WARN)
+    TimelineKind.HOOK -> TimelineStyle("适配", R.drawable.ic_ui_code, StatusLevel.WARN)
 }
 
 private val SHA256_PATTERN = Regex("[0-9a-fA-F]{64}")

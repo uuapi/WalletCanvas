@@ -7,9 +7,9 @@ import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
 import java.util.concurrent.TimeUnit
 
-/** Config-driven URL-entry hook installer. Real obfuscated signatures are supplied through
- *  config.json (M0 on-device probe), so Wallet updates need no APK rebuild. When
- *  autoImageLoaderHook is enabled, well-known Glide/Coil entry points are tried as well. */
+/** URL-entry hook installer. When autoImageLoaderHook is enabled (the default) the image
+ *  request builder is located by the runtime dex-structure probe, so R8 renames need no config
+ *  edit; an explicit hookSignatures list from config.json is installed as a fallback. */
 object WalletArtHook {
     private val suggestionLock = Any()
     private val suggestions = linkedSetOf<HookSignatureSpec>()
@@ -29,18 +29,23 @@ object WalletArtHook {
             val manual = config.hookSignatures.filter { it.enabled }
             var auto: List<HookSignatureSpec> = emptyList()
             if (config.autoImageLoaderHook) {
-                // Cached structural sites are trusted only while their methods still resolve;
-                // a Wallet update that renames classes triggers a fresh dex probe.
-                val cached = bridge.readAutoHooks().filter { AutoHookSites.resolves(classLoader, it) }
-                val structural = if (cached.isNotEmpty()) {
+                // Cached structural sites are trusted only while every one of them still
+                // resolves: a Wallet update that renames any of them invalidates the whole cache
+                // so the probe rescans instead of keeping a stale subset.
+                val rawCached = bridge.readAutoHooks()
+                val cached = rawCached.filter { AutoHookSites.resolves(classLoader, it) }
+                val structural = if (rawCached.isNotEmpty() && cached.size == rawCached.size) {
                     android.util.Log.i("WalletCanvas", "auto probe: reusing ${cached.size} cached site(s)")
                     cached
                 } else {
+                    if (rawCached.isNotEmpty()) {
+                        android.util.Log.i("WalletCanvas", "auto probe: ${rawCached.size - cached.size} cached site(s) stale, rescanning")
+                    }
                     val detected = runCatching { AutoHookSites.probe(classLoader) }.getOrElse { t ->
                         android.util.Log.w("WalletCanvas", "auto probe failed", t)
                         emptyList()
                     }
-                    if (detected.isNotEmpty()) bridge.writeAutoHooks(detected)
+                    bridge.writeAutoHooks(detected)
                     detected
                 }
                 auto = (AutoHookSites.candidates() + structural)
