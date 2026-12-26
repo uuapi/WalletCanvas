@@ -26,7 +26,6 @@ android {
         targetSdkVersion 36
         versionCode resolvedVersionCode
         versionName resolvedVersionName
-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -67,6 +66,10 @@ android {
         checkReleaseBuilds = false
         disable 'OldTargetApi'
     }
+    testOptions {
+        // JVM unit tests touch android stubs (Log, Resources.getSystem); default values keep them inert.
+        unitTests.returnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -87,10 +90,6 @@ dependencies {
     implementation 'com.github.uuapi:apkuikit:0.12.1'
 
     testImplementation 'junit:junit:4.13.2'
-    androidTestImplementation composeBom
-    androidTestImplementation 'androidx.test:runner:1.7.0'
-    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
-    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
-    debugImplementation composeBom
-    debugImplementation 'androidx.compose.ui:ui-test-manifest'
+    // Real org.json for JVM unit tests: the android.jar stub returns null from every method.
+    testImplementation 'org.json:json:20240303'
 }

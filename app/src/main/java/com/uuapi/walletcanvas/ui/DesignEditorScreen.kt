@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.scale
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -1207,7 +1208,7 @@ private fun downloadToFile(url: String, dest: File): Boolean = runCatching {
 /** Averages mid-tone pixels of a downscaled copy; returns opaque ARGB or 0 when undecidable. */
 private fun decodeDominantColor(path: String): Int {
     val bitmap = runCatching { BitmapFactory.decodeFile(path) }.getOrNull() ?: return 0
-    val small = runCatching { Bitmap.createScaledBitmap(bitmap, 24, 24, true) }.getOrNull() ?: bitmap
+    val small = runCatching { bitmap.scale(24, 24) }.getOrNull() ?: bitmap
     var r = 0L; var g = 0L; var b = 0L; var n = 0L
     val pixels = IntArray(small.width * small.height)
     small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)

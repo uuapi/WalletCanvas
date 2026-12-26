@@ -15,7 +15,7 @@ import org.json.JSONObject
 import java.io.File
 
 /** Bump when the probe heuristics change so stale auto-hooks.json caches are re-scanned. */
-private const val AUTO_HOOKS_VERSION = 2
+private const val AUTO_HOOKS_VERSION = 3
 
 private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 
@@ -36,6 +36,11 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
         /** Entry names directly inside [dir]; empty when the directory does not exist. */
         fun list(dir: String): List<String>
         fun delete(path: String): Boolean
+        /**
+         * Reads several files in one round trip when the backend supports it. One entry per
+         * path; null when that file is missing. Returns null when the batch itself failed.
+         */
+        fun readTexts(paths: List<String>): List<String?>? = paths.map { readText(it) }
     }
 
     class LocalFs : Fs {
@@ -109,14 +114,24 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
         override fun isValidPng(path: String): Boolean = RootShell.isPng(path)
         override fun list(dir: String): List<String> = RootShell.list(dir)
         override fun delete(path: String): Boolean = RootShell.delete(path).ok
+        override fun readTexts(paths: List<String>): List<String?>? = RootShell.readTexts(paths)
     }
 
     private fun path(name: String) = "$baseDir/$name"
 
-    fun readConfig(): BridgeConfig {
-        val raw = fs.readText(path("config.json")) ?: return BridgeConfig()
-        return runCatching { configFromJson(JSONObject(raw)) }.getOrDefault(BridgeConfig())
+    /** A consistent UI read: config/status and optionally seen, fetched in one root round trip. */
+    data class UiSnapshot(val config: BridgeConfig, val status: StatusInfo, val seen: List<SeenEntry>?)
+
+    fun readUiSnapshot(includeSeen: Boolean): UiSnapshot {
+        val names = if (includeSeen) listOf("config.json", "status.json", "seen.json") else listOf("config.json", "status.json")
+        val texts = fs.readTexts(names.map { path(it) }) ?: names.map { fs.readText(path(it)) }
+        val config = texts.getOrNull(0)?.let { parseConfig(it) } ?: BridgeConfig()
+        val status = texts.getOrNull(1)?.let { parseStatus(it) } ?: StatusInfo()
+        val seen = if (includeSeen) texts.getOrNull(2)?.let { parseSeen(it) }.orEmpty() else null
+        return UiSnapshot(config, status, seen)
     }
+
+    fun readConfig(): BridgeConfig = fs.readText(path("config.json"))?.let { parseConfig(it) } ?: BridgeConfig()
 
     fun writeConfig(config: BridgeConfig): Boolean =
         fs.writeText(path("config.json"), configToJson(config).toString(2))
@@ -132,28 +147,49 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
         writeStatus(transform(current))
     }
 
-    fun readStatus(): StatusInfo {
-        val raw = fs.readText(path("status.json")) ?: return StatusInfo()
-        return runCatching { statusFromJson(JSONObject(raw)) }.getOrDefault(StatusInfo())
-    }
+    fun readStatus(): StatusInfo = fs.readText(path("status.json"))?.let { parseStatus(it) } ?: StatusInfo()
+
+    private fun parseConfig(raw: String): BridgeConfig? =
+        runCatching { configFromJson(JSONObject(raw)) }.getOrNull()
+
+    private fun parseStatus(raw: String): StatusInfo? =
+        runCatching { statusFromJson(JSONObject(raw)) }.getOrNull()
+
+    private fun parseSeen(raw: String, limit: Int = Int.MAX_VALUE): List<SeenEntry> =
+        raw.lineSequence().mapNotNull { line ->
+            runCatching {
+                val o = JSONObject(line)
+                SeenEntry(
+                    url = o.optString("url"),
+                    sha256 = o.optString("sha256"),
+                    context = o.optString("context", "unknown"),
+                    seenAt = o.optLong("seenAt"),
+                )
+            }.getOrNull()
+        }.toList().takeLast(limit)
+
+    /** Result of the structural probe, valid for the Wallet build identified by [walletStamp].
+     *  An empty [sites] list with a stamp is a negative cache: that build was probed and no site matched. */
+    data class AutoHooksCache(val sites: List<HookSignatureSpec>, val walletStamp: String?)
 
     /** Image-request setters discovered by the structural probe; cached so later launches do
-     *  not have to re-read the dex files. Invalidated when the methods no longer resolve. */
-    fun readAutoHooks(): List<HookSignatureSpec> {
-        val raw = fs.readText(path("auto-hooks.json")) ?: return emptyList()
+     *  not have to re-read the dex files. Null when absent or written by an older probe version. */
+    fun readAutoHooksCache(): AutoHooksCache? {
+        val raw = fs.readText(path("auto-hooks.json")) ?: return null
         return runCatching {
             val root = JSONObject(raw)
-            if (root.optInt("version") != AUTO_HOOKS_VERSION) return emptyList()
-            val arr = root.optJSONArray("sites") ?: return emptyList()
+            if (root.optInt("version") != AUTO_HOOKS_VERSION) return null
+            val arr = root.optJSONArray("sites") ?: return null
             val list = mutableListOf<HookSignatureSpec>()
             for (i in 0 until arr.length()) list += signatureFromJson(arr.getJSONObject(i))
-            list
-        }.getOrDefault(emptyList())
+            AutoHooksCache(list, root.optString("walletStamp").ifBlank { null })
+        }.getOrNull()
     }
 
-    fun writeAutoHooks(sites: List<HookSignatureSpec>): Boolean {
+    fun writeAutoHooks(sites: List<HookSignatureSpec>, walletStamp: String?): Boolean {
         val json = JSONObject().apply {
             put("version", AUTO_HOOKS_VERSION)
+            put("walletStamp", walletStamp ?: "")
             put("sites", JSONArray().apply { sites.forEach { put(signatureToJson(it)) } })
         }
         return fs.writeText(path("auto-hooks.json"), json.toString(2))
@@ -169,24 +205,27 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
         fs.appendText(path("seen.json"), line + "\n")
     }
 
-    fun readSeen(limit: Int = 300): List<SeenEntry> {
-        val raw = fs.readText(path("seen.json")) ?: return emptyList()
-        return raw.lineSequence().mapNotNull { line ->
-            runCatching {
-                val o = JSONObject(line)
-                SeenEntry(
-                    url = o.optString("url"),
-                    sha256 = o.optString("sha256"),
-                    context = o.optString("context", "unknown"),
-                    seenAt = o.optLong("seenAt"),
-                )
-            }.getOrNull()
-        }.toList().takeLast(limit)
-    }
+    fun readSeen(limit: Int = 300): List<SeenEntry> =
+        fs.readText(path("seen.json"))?.let { parseSeen(it, limit) } ?: emptyList()
 
-    fun artworkFileUri(hash: String): String? {
-        val file = path("artworks/$hash.png")
-        return if (fs.isValidPng(file)) "file://$file" else null
+    fun artworkFileUri(hash: String): String? = cachedPngUri(path("artworks/$hash.png"))
+
+    /** file:// URI of a named artwork under artworks/ (e.g. "__privacy.png"); null when absent or not a PNG. */
+    fun artworkUri(fileName: String): String? = cachedPngUri(path("artworks/$fileName"))
+
+    /** Like [isValidPngAbsolute], but returns a file:// URI and caches the verdict by file stamp. */
+    fun pngUriAbsolute(absolutePath: String): String? = cachedPngUri(absolutePath)
+
+    private fun cachedPngUri(absolutePath: String): String? {
+        val stamp = fs.stamp(absolutePath)
+        if (stamp == null) {
+            pngUris.remove(absolutePath)
+            return null
+        }
+        pngUris[absolutePath]?.let { (cachedStamp, uri) -> if (cachedStamp == stamp) return uri }
+        val uri = if (fs.isValidPng(absolutePath)) "file://$absolutePath" else null
+        pngUris[absolutePath] = stamp to uri
+        return uri
     }
 
     fun writeArtworkBase64(hash: String, base64: String): Boolean =
@@ -220,6 +259,9 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
 
     /** Empties seen.json (used by the status page's clear action). */
     fun clearSeen(): Boolean = fs.writeText(path("seen.json"), "")
+
+    /** PNG validation results keyed by absolute path; re-checked only when the file stamp changes. */
+    private val pngUris = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String?>>()
 
     companion object {
         /** Guards read-modify-write of status.json across all BridgeStore instances in a process. */

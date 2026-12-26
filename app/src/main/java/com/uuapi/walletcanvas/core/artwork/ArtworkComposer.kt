@@ -16,6 +16,9 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
+import androidx.core.graphics.withTranslation
 import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.model.LayerSpec
 import com.uuapi.walletcanvas.core.model.MosaicRect
@@ -132,7 +135,7 @@ object ArtworkComposer {
         val w = original?.width?.times(2) ?: DEFAULT_WIDTH
         val h = original?.height?.times(2) ?: DEFAULT_HEIGHT
         val base = loadBase(spec, w, h)
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val out = createBitmap(w, h)
         val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
@@ -199,7 +202,7 @@ object ArtworkComposer {
             canvas.drawRoundRect(RectF(inset, inset, w - inset, h - inset), h * 0.06f, h * 0.06f, borderPaint)
         }
         if (original != null) {
-            val mask = Bitmap.createScaledBitmap(original, w, h, true)
+            val mask = original.scale(w, h)
             canvas.drawBitmap(mask, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
             })
@@ -263,50 +266,49 @@ object ArtworkComposer {
             alpha = (layer.alpha.coerceIn(0f, 1f) * 255).toInt()
             color = layer.color
         }
-        canvas.save()
-        canvas.translate(layer.x * w, layer.y * h)
-        if (layer.rotation != 0f) canvas.rotate(layer.rotation)
-        when (layer.kind) {
-            "text" -> {
-                if (layer.text.isBlank()) { canvas.restore(); return }
-                paint.textSize = h * layer.size.coerceIn(0.02f, 0.3f)
-                paint.isFakeBoldText = layer.bold
-                paint.typeface = when (layer.typeface) {
-                    "serif" -> Typeface.SERIF
-                    "monospace" -> Typeface.MONOSPACE
-                    "cursive" -> Typeface.create("cursive", Typeface.NORMAL)
-                    else -> Typeface.DEFAULT
+        canvas.withTranslation(layer.x * w, layer.y * h) {
+            if (layer.rotation != 0f) canvas.rotate(layer.rotation)
+            when (layer.kind) {
+                "text" -> {
+                    if (layer.text.isBlank()) return
+                    paint.textSize = h * layer.size.coerceIn(0.02f, 0.3f)
+                    paint.isFakeBoldText = layer.bold
+                    paint.typeface = when (layer.typeface) {
+                        "serif" -> Typeface.SERIF
+                        "monospace" -> Typeface.MONOSPACE
+                        "cursive" -> Typeface.create("cursive", Typeface.NORMAL)
+                        else -> Typeface.DEFAULT
+                    }
+                    if (layer.shadow) {
+                        paint.setShadowLayer(h * 0.008f, 0f, h * 0.004f, 0x99000000.toInt())
+                    }
+                    val textWidth = paint.measureText(layer.text)
+                    val startX = when (layer.align) {
+                        "center" -> -textWidth / 2f
+                        "right" -> -textWidth
+                        else -> 0f
+                    }
+                    canvas.drawText(layer.text, startX, 0f, paint)
                 }
-                if (layer.shadow) {
-                    paint.setShadowLayer(h * 0.008f, 0f, h * 0.004f, 0x99000000.toInt())
+                "dot" -> canvas.drawCircle(0f, 0f, h * 0.08f * layer.scale, paint)
+                "image" -> {
+                    val bmp = layer.imagePath?.let { path ->
+                        runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
+                    }
+                    if (bmp != null) {
+                        val dstWidth = w * 0.3f * layer.scale
+                        val dstHeight = dstWidth * bmp.height / bmp.width
+                        val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = paint.alpha }
+                        canvas.drawBitmap(bmp, null, RectF(0f, 0f, dstWidth, dstHeight), imgPaint)
+                    }
                 }
-                val textWidth = paint.measureText(layer.text)
-                val startX = when (layer.align) {
-                    "center" -> -textWidth / 2f
-                    "right" -> -textWidth
-                    else -> 0f
+                else -> {
+                    val width = w * 0.28f * layer.scale
+                    val height = h * 0.1f * layer.scale
+                    canvas.drawRoundRect(RectF(0f, 0f, width, height), height / 2f, height / 2f, paint)
                 }
-                canvas.drawText(layer.text, startX, 0f, paint)
-            }
-            "dot" -> canvas.drawCircle(0f, 0f, h * 0.08f * layer.scale, paint)
-            "image" -> {
-                val bmp = layer.imagePath?.let { path ->
-                    runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
-                }
-                if (bmp != null) {
-                    val dstWidth = w * 0.3f * layer.scale
-                    val dstHeight = dstWidth * bmp.height / bmp.width
-                    val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = paint.alpha }
-                    canvas.drawBitmap(bmp, null, RectF(0f, 0f, dstWidth, dstHeight), imgPaint)
-                }
-            }
-            else -> {
-                val width = w * 0.28f * layer.scale
-                val height = h * 0.1f * layer.scale
-                canvas.drawRoundRect(RectF(0f, 0f, width, height), height / 2f, height / 2f, paint)
             }
         }
-        canvas.restore()
     }
 
     /** Pixelates a fractional rectangle in place using 16px blocks (redaction mosaic). */
@@ -399,7 +401,7 @@ object DesignCatalog {
     fun renderGradient(w: Int, h: Int, startColor: Int, endColor: Int, angleDeg: Float): Bitmap {
         val start = if (startColor == 0) 0xFF4F46E5.toInt() else startColor
         val end = if (endColor == 0) 0xFF22D3EE.toInt() else endColor
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bmp = createBitmap(w, h)
         val c = Canvas(bmp)
         val rad = Math.toRadians(angleDeg.toDouble())
         val dx = (cos(rad) * w / 2.0).toFloat()
@@ -428,7 +430,7 @@ object DesignCatalog {
             "gradient" -> intArrayOf(0xFF4F46E5.toInt(), 0xFF22D3EE.toInt(), 0xFFA78BFA.toInt())
             else -> intArrayOf(0xFF4F46E5.toInt(), 0xFF22D3EE.toInt(), 0xFFA78BFA.toInt())
         }
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bmp = createBitmap(w, h)
         val c = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), colors[0], colors[1], Shader.TileMode.CLAMP)

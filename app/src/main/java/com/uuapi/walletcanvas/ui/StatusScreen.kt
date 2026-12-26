@@ -64,6 +64,7 @@ private data class StatusSnapshot(
     val config: BridgeConfig,
     val rootOk: Boolean,
     val seenCount: Int,
+    val seenRecords: Int,
     val walletVersionName: String?,
     val previousWalletVersion: String?,
     val walletUpdateWarning: Boolean,
@@ -75,10 +76,13 @@ private fun loadStatusSnapshot(
     stateStore: StateStore,
     context: android.content.Context,
 ): StatusSnapshot {
-    val status = bridge.readStatus()
-    val config = bridge.readConfig()
+    // One root round trip for config + status + seen; the root check stays separate so missing
+    // root permission is reported as such instead of as empty data.
+    val snapshot = bridge.readUiSnapshot(includeSeen = true)
+    val status = snapshot.status
+    val config = snapshot.config
     val rootOk = RootShell.hasRoot()
-    val seen = bridge.readSeen()
+    val seen = snapshot.seen.orEmpty()
     val walletVersionName = runCatching {
         context.packageManager.getPackageInfo(RootShell.WALLET_PACKAGE, 0).versionName
     }.getOrNull()
@@ -90,7 +94,8 @@ private fun loadStatusSnapshot(
         previous != null && previous != walletVersionName && status.hookSites == 0
     stateStore.addHitSample(status.resolveCount, status.hitCount)
     return StatusSnapshot(
-        status, config, rootOk, seen.size, walletVersionName, previous, updateWarning,
+        // seen.json holds one line per observation; the user-facing count is distinct cards.
+        status, config, rootOk, seen.distinctBy { it.sha256 }.size, seen.size, walletVersionName, previous, updateWarning,
         stateStore.hitSamples(),
     )
 }
@@ -218,11 +223,11 @@ fun LazyListScope.StatusScreen(
             )
             WcMetricTile(
                 icon = R.drawable.ic_ui_search,
-                label = "已识别 URL",
+                label = "已识别卡面",
                 value = "$seenCount",
                 statusText = if (seenCount > 0) "正常" else "待处理",
                 level = if (seenCount > 0) StatusLevel.OK else StatusLevel.WARN,
-                caption = "来自 Wallet 卡面加载",
+                caption = "来自 Wallet 卡面加载（去重后）",
                 modifier = Modifier.weight(1f),
             )
         }
@@ -320,7 +325,7 @@ fun LazyListScope.StatusScreen(
                 title = "记录诊断报告",
                 summary = "含 root / 运行状态 / 最近卡面数量（已脱敏）",
                 onClick = {
-                    val report = buildReport(status, config, rootOk, seenCount, snap.walletVersionName)
+                    val report = buildReport(status, config, rootOk, seenCount, snap.seenRecords, snap.walletVersionName)
                     stateStore.addEvent(TimelineKind.STATUS, "诊断报告", report)
                     toast.success("诊断报告已记录到时间线")
                     onRefresh()
@@ -332,7 +337,7 @@ fun LazyListScope.StatusScreen(
                 title = "分享诊断报告",
                 summary = "通过系统分享面板发送脱敏报告文本",
                 onClick = {
-                    val report = buildReport(status, config, rootOk, seenCount, snap.walletVersionName)
+                    val report = buildReport(status, config, rootOk, seenCount, snap.seenRecords, snap.walletVersionName)
                     runCatching {
                         val send = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -349,7 +354,7 @@ fun LazyListScope.StatusScreen(
                 title = "复制诊断报告",
                 summary = "复制脱敏报告文本到剪贴板",
                 onClick = {
-                    val report = buildReport(status, config, rootOk, seenCount, snap.walletVersionName)
+                    val report = buildReport(status, config, rootOk, seenCount, snap.seenRecords, snap.walletVersionName)
                     runCatching {
                         val manager = context.getSystemService(android.content.ClipboardManager::class.java)
                         manager?.setPrimaryClip(
@@ -462,13 +467,14 @@ private fun buildReport(
     config: BridgeConfig,
     rootOk: Boolean,
     seenCount: Int,
+    seenRecords: Int,
     walletVersionName: String?,
 ): String = buildString {
     appendLine("WalletCanvas diagnostics")
     appendLine("state=${status.state} sites=${status.hookSites} replace=${status.replaceSites} root=$rootOk")
     appendLine("framework=${status.walletVersion} wallet=${walletVersionName ?: "unknown"}")
     appendLine("resolve=${status.resolveCount} hit=${status.hitCount} last=${status.lastResolve}")
-    appendLine("cards=${config.cards.size} designs=${config.designs.size} seen=$seenCount")
+    appendLine("cards=${config.cards.size} designs=${config.designs.size} seenCards=$seenCount seenRecords=$seenRecords")
     appendLine("autoImageLoaderHook=${config.autoImageLoaderHook}")
     appendLine("message=${status.message}")
 }

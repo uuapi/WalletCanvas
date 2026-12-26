@@ -1,6 +1,7 @@
 package com.uuapi.walletcanvas.ui
 
 import android.content.Context
+import androidx.core.content.edit
 import com.uuapi.apkuikit.theme.ApkUiStyle
 import com.uuapi.apkuikit.theme.AppearanceSettings
 import com.uuapi.apkuikit.theme.ColorMode
@@ -14,7 +15,7 @@ class AppearancePrefs(context: Context) {
 
     var frostedBar: Boolean
         get() = prefs.getBoolean("frosted_bar", false)
-        set(value) = prefs.edit().putBoolean("frosted_bar", value).apply()
+        set(value) = prefs.edit { putBoolean("frosted_bar", value) }
 
     fun load(): AppearanceSettings = AppearanceSettings(
         apkUiStyle = runCatching { ApkUiStyle.valueOf(prefs.getString("style", ApkUiStyle.COUI.name)!!) }
@@ -31,18 +32,18 @@ class AppearancePrefs(context: Context) {
     )
 
     fun save(a: AppearanceSettings) {
-        prefs.edit()
-            .putString("style", a.apkUiStyle.name)
-            .putString("color_mode", a.colorMode.name)
-            .putInt("key_color", a.keyColor)
-            .putString("palette", a.paletteStyle.name)
-            .putString("spec", a.colorSpec.name)
-            .putString("contrast", a.contrast.name)
-            .apply()
+        prefs.edit {
+            putString("style", a.apkUiStyle.name)
+            putString("color_mode", a.colorMode.name)
+            putInt("key_color", a.keyColor)
+            putString("palette", a.paletteStyle.name)
+            putString("spec", a.colorSpec.name)
+            putString("contrast", a.contrast.name)
+        }
     }
 
     fun reset() {
-        prefs.edit().clear().apply()
+        prefs.edit { clear() }
         frostedBar = false
     }
 }

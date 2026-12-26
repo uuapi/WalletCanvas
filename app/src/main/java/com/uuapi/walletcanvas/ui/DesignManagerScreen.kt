@@ -49,7 +49,7 @@ fun DesignManagerScreen(
     onDismiss: () -> Unit,
     onRefresh: () -> Unit,
 ) {
-    val configState by rememberLoaded(Unit) { bridge.readConfig() }
+    val configState by rememberLoaded(Unit) { bridge.readUiSnapshot(includeSeen = false).config }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }

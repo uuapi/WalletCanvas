@@ -1,9 +1,13 @@
 package com.uuapi.walletcanvas.core.root
 
+import android.annotation.SuppressLint
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 
+// Wallet's own private data directories, addressed by absolute path from the root side: the app
+// process cannot use Context.getFilesDir() for another package.
+@SuppressLint("SdCardPath")
 object RootShell {
     const val WALLET_PACKAGE = "com.google.android.apps.walletnfcrel"
     const val BRIDGE_DIR = "/data/data/$WALLET_PACKAGE/files/walletcanvas"
@@ -159,6 +163,45 @@ object RootShell {
         .lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
 
     fun delete(path: String): Result = run("rm -f '$path'")
+
+    /**
+     * Reads several text files in ONE root shell invocation. Every section is framed by a marker
+     * line starting with U+0001, a byte that cannot appear raw inside JSON text, so file contents
+     * can never be mistaken for a marker. One entry per path (null when the file is missing);
+     * returns null when the root command itself failed.
+     */
+    fun readTexts(paths: List<String>, timeoutSeconds: Long = 15): List<String?>? {
+        if (paths.isEmpty()) return emptyList()
+        val nonce = java.lang.Long.toString(System.nanoTime(), 36)
+        val marker = "\u0001wc$nonce:"
+        val command = buildString {
+            for ((index, path) in paths.withIndex()) {
+                append("printf '\\001wc$nonce:$index\\n'; cat '")
+                append(path.replace("'", "'\\''"))
+                append("' 2>/dev/null; printf '\\n'; ")
+            }
+        }
+        val result = run(command, timeoutSeconds)
+        if (!result.ok) return null
+        val out = result.stdout
+        val values = arrayOfNulls<String>(paths.size)
+        for (index in paths.indices) {
+            val head = "$marker$index\n"
+            val start = out.indexOf(head)
+            if (start < 0) return null
+            val contentStart = start + head.length
+            val contentEnd = if (index + 1 < paths.size) {
+                val next = out.indexOf("$marker" + (index + 1) + "\n", contentStart)
+                if (next < 0) return null
+                next - 1
+            } else {
+                out.length - 1
+            }
+            if (contentEnd < contentStart) return null
+            values[index] = out.substring(contentStart, contentEnd)
+        }
+        return values.toList()
+    }
 
     /** Validates the 8-byte PNG signature via head | base64 (toybox is present on Android). */
     fun isPng(path: String): Boolean = run(

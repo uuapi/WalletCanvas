@@ -45,7 +45,7 @@ fun OneShotScreen(
     onDismiss: () -> Unit,
 ) {
     val snapshot by rememberLoaded(Unit) {
-        OneShotData(bridge.readSeen().distinctBy { it.sha256 }, bridge.readConfig())
+        bridge.readUiSnapshot(includeSeen = true).let { OneShotData(it.seen.orEmpty().distinctBy { entry -> entry.sha256 }, it.config) }
     }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }

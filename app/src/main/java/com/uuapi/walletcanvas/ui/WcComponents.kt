@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.scale
 import com.uuapi.apkuikit.ApkUiKitText
 import com.uuapi.apkuikit.ApkUiTextRole
 import com.uuapi.apkuikit.StyleIcon
@@ -306,7 +307,7 @@ private fun renderCardThumb(spec: DesignSpec, cardKey: String): ImageBitmap? {
     } else {
         val full = ArtworkComposer.composeCard(spec, cardKey)
         if (full.width > w) {
-            Bitmap.createScaledBitmap(full, w, (full.height * w / full.width).coerceAtLeast(1), true)
+            full.scale(w, (full.height * w / full.width).coerceAtLeast(1))
         } else {
             full
         }

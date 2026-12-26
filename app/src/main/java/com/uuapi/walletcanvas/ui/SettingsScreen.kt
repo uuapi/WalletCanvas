@@ -69,8 +69,10 @@ private val PRIVACY_COLORS = listOf(
 
 private data class SettingsSnapshot(val config: BridgeConfig, val status: StatusInfo)
 
-private fun loadSettingsSnapshot(bridge: BridgeStore): SettingsSnapshot =
-    SettingsSnapshot(bridge.readConfig(), bridge.readStatus())
+private fun loadSettingsSnapshot(bridge: BridgeStore): SettingsSnapshot {
+    val snapshot = bridge.readUiSnapshot(includeSeen = false)
+    return SettingsSnapshot(snapshot.config, snapshot.status)
+}
 
 fun LazyListScope.SettingsScreen(
     bridge: BridgeStore,

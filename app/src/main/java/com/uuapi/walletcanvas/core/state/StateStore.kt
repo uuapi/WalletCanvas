@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.edit
 import com.uuapi.walletcanvas.core.model.TimelineEvent
 import com.uuapi.walletcanvas.core.model.TimelineKind
 import org.json.JSONArray
@@ -16,50 +17,50 @@ class StateStore(context: Context) {
 
     var privacyMode: Boolean
         get() = prefs.getBoolean("privacy_mode", false)
-        set(value) = prefs.edit().putBoolean("privacy_mode", value).apply()
+        set(value) = prefs.edit { putBoolean("privacy_mode", value) }
 
     var autoSkinNewCards: Boolean
         get() = prefs.getBoolean("auto_skin_new", false)
-        set(value) = prefs.edit().putBoolean("auto_skin_new", value).apply()
+        set(value) = prefs.edit { putBoolean("auto_skin_new", value) }
 
     var autoRestoreWatchdog: Boolean
         get() = prefs.getBoolean("watchdog", false)
-        set(value) = prefs.edit().putBoolean("watchdog", value).apply()
+        set(value) = prefs.edit { putBoolean("watchdog", value) }
 
     /** Wallet versionName that last produced an active hook; used to warn after Wallet updates. */
     var activeWalletVersion: String?
         get() = prefs.getString("active_wallet_version", null)
-        set(value) = prefs.edit().putString("active_wallet_version", value).apply()
+        set(value) = prefs.edit { putString("active_wallet_version", value) }
 
     /** When enabled, each successful apply / import writes a config snapshot under Downloads. */
     var autoBackupEnabled: Boolean
         get() = prefs.getBoolean("auto_backup", true)
-        set(value) = prefs.edit().putBoolean("auto_backup", value).apply()
+        set(value) = prefs.edit { putBoolean("auto_backup", value) }
 
     /** Requires device credential (PIN / pattern / biometric) before showing the app. */
     var appLockEnabled: Boolean
         get() = prefs.getBoolean("app_lock", false)
-        set(value) = prefs.edit().putBoolean("app_lock", value).apply()
+        set(value) = prefs.edit { putBoolean("app_lock", value) }
 
     /** Sets FLAG_SECURE so screenshots and recents thumbnails are blocked. */
     var secureScreen: Boolean
         get() = prefs.getBoolean("secure_screen", false)
-        set(value) = prefs.edit().putBoolean("secure_screen", value).apply()
+        set(value) = prefs.edit { putBoolean("secure_screen", value) }
 
     /** Whether the first-run guide has been dismissed. */
     var onboardingDone: Boolean
         get() = prefs.getBoolean("onboarding_done", false)
-        set(value) = prefs.edit().putBoolean("onboarding_done", value).apply()
+        set(value) = prefs.edit { putBoolean("onboarding_done", value) }
 
     /** Template ids the user starred in the design editor. */
     var favoriteTemplates: Set<String>
         get() = prefs.getStringSet("fav_templates", emptySet())?.toSet() ?: emptySet()
-        set(value) = prefs.edit().putStringSet("fav_templates", value).apply()
+        set(value) = prefs.edit { putStringSet("fav_templates", value) }
 
     /** Most recently used template ids, newest first (max 6). */
     var recentTemplates: List<String>
         get() = prefs.getString("recent_templates", "").orEmpty().split(',').filter { it.isNotBlank() }
-        set(value) = prefs.edit().putString("recent_templates", value.take(6).joinToString(",")).apply()
+        set(value) = prefs.edit { putString("recent_templates", value.take(6).joinToString(",")) }
 
     fun markTemplateUsed(id: String) {
         recentTemplates = listOf(id) + recentTemplates.filter { it != id }
@@ -78,10 +79,12 @@ class StateStore(context: Context) {
         val last = samples.lastOrNull()
         if (last != null && last.resolve == resolve && last.hit == hit) return
         samples += HitSample(System.currentTimeMillis(), resolve, hit)
-        prefs.edit().putString(
-            "hit_samples",
-            samples.takeLast(HIT_SAMPLE_KEEP).joinToString(";") { "${it.ts},${it.resolve},${it.hit}" },
-        ).apply()
+        prefs.edit {
+            putString(
+                "hit_samples",
+                samples.takeLast(HIT_SAMPLE_KEEP).joinToString(";") { "${it.ts},${it.resolve},${it.hit}" },
+            )
+        }
     }
 
     fun hitSamples(): List<HitSample> {
@@ -136,14 +139,16 @@ class StateStore(context: Context) {
     fun addEvent(kind: TimelineKind, title: String, detail: String = "") {
         val list = events().toMutableList()
         list.add(0, TimelineEvent(kind = kind, title = title, detail = detail))
-        prefs.edit().putString("timeline", JSONArray().apply {
-            list.take(200).forEach { e ->
-                put(JSONObject().apply {
-                    put("id", e.id); put("kind", e.kind.name)
-                    put("title", e.title); put("detail", e.detail)
-                })
-            }
-        }.toString()).apply()
+        prefs.edit {
+            putString("timeline", JSONArray().apply {
+                list.take(200).forEach { e ->
+                    put(JSONObject().apply {
+                        put("id", e.id); put("kind", e.kind.name)
+                        put("title", e.title); put("detail", e.detail)
+                    })
+                }
+            }.toString())
+        }
     }
 
     fun events(): List<TimelineEvent> {
@@ -162,7 +167,7 @@ class StateStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun clearTimeline() = prefs.edit().remove("timeline").apply()
+    fun clearTimeline() = prefs.edit { remove("timeline") }
 
     private companion object {
         const val BACKUP_KEEP = 10

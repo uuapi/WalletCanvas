@@ -1,6 +1,7 @@
 package com.uuapi.walletcanvas.core.state
 
 import android.graphics.Bitmap
+import androidx.core.graphics.createBitmap
 import com.uuapi.walletcanvas.core.artwork.ArtworkComposer
 import com.uuapi.walletcanvas.core.artwork.DesignCatalog
 import com.uuapi.walletcanvas.core.discovery.ArtworkKeys
@@ -8,7 +9,6 @@ import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.CardDesign
 import com.uuapi.walletcanvas.core.model.DesignSpec
-import com.uuapi.walletcanvas.core.model.HookSignatureSpec
 import com.uuapi.walletcanvas.core.model.SkinRule
 import com.uuapi.walletcanvas.core.model.TimelineKind
 import com.uuapi.walletcanvas.core.root.RootShell
@@ -320,16 +320,6 @@ class ArtworkCoordinator(
         ApplyResult(true, "已切换为 $mode")
     }
 
-    fun saveHookSignatures(signatures: List<HookSignatureSpec>): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
-        if (!bridge.writeConfig(config.copy(hookSignatures = signatures))) {
-            return ApplyResult(false, "写入 Hook 位点失败，请检查 root 权限")
-        }
-        RootShell.forceStopWallet()
-        state.addEvent(TimelineKind.STATUS, "已更新卡面入口位点", "${signatures.count { it.enabled }} 个启用")
-        ApplyResult(true, "已保存位点，重新打开 Wallet 后生效")
-    }
-
     /** Toggles the experimental Glide/Coil auto-detection hook; takes effect after Wallet restarts. */
     fun setAutoImageLoaderHook(enabled: Boolean): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
@@ -478,22 +468,6 @@ class ArtworkCoordinator(
         return checked to fixed
     }
 
-    /** Appends suggested sites (from the auto-hook call stack) to hookSignatures and restarts Wallet. */
-    fun addHookSignatures(extra: List<HookSignatureSpec>): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
-        val existing = config.hookSignatures
-        val merged = existing + extra.filterNot { candidate ->
-            existing.any { sameSignature(it, candidate) }
-        }
-        if (merged.size == existing.size) return ApplyResult(false, "位点已存在")
-        if (!bridge.writeConfig(config.copy(hookSignatures = merged))) {
-            return ApplyResult(false, "写入 Hook 位点失败，请检查 root 权限")
-        }
-        RootShell.forceStopWallet()
-        state.addEvent(TimelineKind.STATUS, "已采用推荐位点", "${merged.size - existing.size} 个新增")
-        ApplyResult(true, "已添加 ${merged.size - existing.size} 个位点，重新打开 Wallet 后生效")
-    }
-
     /** Replaces the whole bridge config (used by file-level backup import) and restarts Wallet. */
     fun importConfig(imported: BridgeConfig): ApplyResult = synchronized(lock) {
         val current = bridge.readConfig()
@@ -586,11 +560,6 @@ class ArtworkCoordinator(
         }
     }
 
-    private fun sameSignature(a: HookSignatureSpec, b: HookSignatureSpec): Boolean =
-        a.className == b.className &&
-            a.methodName == b.methodName &&
-            a.parameterTypes.joinToString(",") == b.parameterTypes.joinToString(",")
-
     /** Changes the privacy card fill colour and regenerates artworks/__privacy.png. */
     fun setPrivacyColor(color: Int): ApplyResult = synchronized(lock) {
         val config = bridge.readConfig()
@@ -604,9 +573,7 @@ class ArtworkCoordinator(
     }
 
     private fun writeSpecialArtwork(mode: String, privacyColor: Int = 0): Boolean {
-        val bmp = Bitmap.createBitmap(
-            ArtworkComposer.DEFAULT_WIDTH, ArtworkComposer.DEFAULT_HEIGHT, Bitmap.Config.ARGB_8888,
-        )
+        val bmp = createBitmap(ArtworkComposer.DEFAULT_WIDTH, ArtworkComposer.DEFAULT_HEIGHT)
         val canvas = android.graphics.Canvas(bmp)
         val fill = if (mode == "privacy") {
             if (privacyColor != 0) privacyColor else 0xFF262A32.toInt()

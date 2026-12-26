@@ -23,8 +23,9 @@ class StatusWidgetProvider : AppWidgetProvider() {
         Thread {
             try {
                 val bridge = BridgeStore(BridgeStore.RootFs())
-                val config = bridge.readConfig()
-                val status = bridge.readStatus()
+                val snapshot = bridge.readUiSnapshot(includeSeen = false)
+                val config = snapshot.config
+                val status = snapshot.status
                 val privacy = config.globalMode == "privacy"
                 val text = buildString {
                     append(

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.widget.ImageView
 import com.uuapi.walletcanvas.core.model.HookSignatureSpec
+import java.io.File
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -92,6 +93,19 @@ object AutoHookSites {
     /** True for the built-in library candidates (not the observer, not structurally probed sites). */
     fun isBuiltinCandidate(spec: HookSignatureSpec): Boolean =
         spec.replaceMode != "observe" && candidates().any { it.replaceMode != "observe" && sameSignature(it, spec) }
+
+    /**
+     * Fingerprint of the Wallet build backing this process: every APK path with its mtime and
+     * size. The probe cache is keyed on it, so a Wallet update invalidates both successful and
+     * empty (negative) results, while relaunches of the same build skip the dex scan entirely.
+     */
+    fun walletStamp(classLoader: ClassLoader): String? {
+        val parts = runCatching { DexClasses.apkPaths(classLoader) }.getOrDefault(emptyList()).mapNotNull { path ->
+            val file = File(path)
+            if (file.isFile) "$path:${file.lastModified()}:${file.length()}" else null
+        }
+        return if (parts.isEmpty()) null else parts.sorted().joinToString("|")
+    }
 
     /** True when the class and exact method signature of [spec] exist in [classLoader]. */
     fun resolves(classLoader: ClassLoader, spec: HookSignatureSpec): Boolean {

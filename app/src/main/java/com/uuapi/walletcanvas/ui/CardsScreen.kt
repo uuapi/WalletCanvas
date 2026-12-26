@@ -67,8 +67,10 @@ import kotlinx.coroutines.withContext
 
 internal data class CardsSnapshot(val seen: List<SeenEntry>, val config: BridgeConfig)
 
-private fun loadCardsSnapshot(bridge: BridgeStore): CardsSnapshot =
-    CardsSnapshot(bridge.readSeen().dedupByKey(), bridge.readConfig())
+private fun loadCardsSnapshot(bridge: BridgeStore): CardsSnapshot {
+    val snapshot = bridge.readUiSnapshot(includeSeen = true)
+    return CardsSnapshot(snapshot.seen.orEmpty().dedupByKey(), snapshot.config)
+}
 
 /**
  * State for the cards tab, held above the lazy list so each recognised card can be its own lazy
@@ -351,7 +353,7 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
 
 /** Small neutral capsule for card attributes (kind, tag, rotation, hash context). */
 @Composable
-private fun InfoPill(text: String, icon: Int? = null, modifier: Modifier = Modifier) {
+private fun InfoPill(text: String, modifier: Modifier = Modifier, icon: Int? = null) {
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier.clip(RoundedCornerShape(50)).background(scheme.surfaceContainerHigh)

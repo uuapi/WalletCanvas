@@ -7,7 +7,6 @@ import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.CardDesign
 import com.uuapi.walletcanvas.core.model.SeenEntry
 import com.uuapi.walletcanvas.core.model.SkinRule
-import com.uuapi.walletcanvas.core.root.RootShell
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import java.io.File
 import java.time.LocalDate
@@ -25,6 +24,12 @@ class ArtworkResponder(private val bridge: BridgeStore) {
     @Volatile private var cachedConfig: BridgeConfig? = null
     @Volatile private var cachedStamp: String? = null
     private val recentSeen = LinkedHashMap<String, Long>(128, 0.75f, true)
+
+    /** URL -> (canonical key, raw key). One card load can pass through several hooked setters. */
+    private val keyCache = object : LinkedHashMap<String, Pair<String, String>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, String>>?): Boolean =
+            size > KEY_CACHE_SIZE
+    }
     private val counterLock = Any()
     private var resolveCount = 0
     private var hitCount = 0
@@ -49,9 +54,12 @@ class ArtworkResponder(private val bridge: BridgeStore) {
      */
     fun observe(artUrl: String, context: String = "observe") {
         if (artUrl.isBlank() || !artUrl.startsWith("http")) return
-        val key = ArtworkKeys.sha256(ArtworkKeys.canonicalize(artUrl))
-        val rawKey = ArtworkKeys.sha256(artUrl)
-        if (!isTrackedUrl(currentConfig(), artUrl, key, rawKey)) return
+        // Cheap shape check first: Uri.parse sees every URL Wallet builds, and most are not
+        // remote images, so those skip the config read unless they are an already-mapped card.
+        val likely = ArtworkKeys.isLikelyArtworkUrl(artUrl)
+        val (key, rawKey) = keysFor(artUrl)
+        val config = if (likely) null else currentConfig()
+        if (config != null && !isMapped(config, key, rawKey)) return
         recordSeen(artUrl, key, context)
     }
 
@@ -60,9 +68,7 @@ class ArtworkResponder(private val bridge: BridgeStore) {
 
         // Card identity is based on the canonical URL so rotated signed tokens keep mapping to
         // the same card; raw-key lookups stay supported for mappings written by older builds.
-        val canonical = ArtworkKeys.canonicalize(artUrl)
-        val key = ArtworkKeys.sha256(canonical)
-        val rawKey = ArtworkKeys.sha256(artUrl)
+        val (key, rawKey) = keysFor(artUrl)
         val config = currentConfig()
         // Manually configured sites only ever see card-art-shaped URLs. The experimental Glide /
         // Coil auto hook sees every image in Wallet, so it only records plausible artwork URLs
@@ -72,8 +78,7 @@ class ArtworkResponder(private val bridge: BridgeStore) {
 
         // F2: global privacy / demo override beats every per-card mapping.
         if (config.globalMode == "privacy" || config.globalMode == "demo") {
-            val special = "${RootShell.BRIDGE_DIR}/artworks/__${config.globalMode}.png"
-            return counted("file://$special".takeIf { bridge.isValidPngAbsolute(special) }, artUrl)
+            return counted(bridge.artworkUri("__${config.globalMode}.png"), artUrl)
         }
 
         // Per-card switches beat scenario rules: a card the user disabled or hid must not be
@@ -84,8 +89,7 @@ class ArtworkResponder(private val bridge: BridgeStore) {
             if (!card.enabled) return counted(null, artUrl)
             // Per-card privacy: only this card is served the privacy artwork.
             if (card.hidden) {
-                val special = "${RootShell.BRIDGE_DIR}/artworks/__privacy.png"
-                return counted("file://$special".takeIf { bridge.isValidPngAbsolute(special) }, artUrl)
+                return counted(bridge.artworkUri("__privacy.png"), artUrl)
             }
         }
 
@@ -104,7 +108,7 @@ class ArtworkResponder(private val bridge: BridgeStore) {
 
         // Auto-skin fallback applies only to user-configured hook sites: the experimental
         // Glide/Coil auto hook sees every image in Wallet, not just card art.
-        val designId = if (config.autoSkinNewCards && context != "auto") {
+        val designId = if (config.autoSkinNewCards && trustedSite) {
             config.designs[FALLBACK_DESIGN_ID]?.id
         } else {
             null
@@ -117,9 +121,18 @@ class ArtworkResponder(private val bridge: BridgeStore) {
 
     /** True when [url] looks like card artwork or already belongs to a mapped card. */
     private fun isTrackedUrl(config: BridgeConfig, url: String, key: String, rawKey: String): Boolean =
-        ArtworkKeys.isLikelyArtworkUrl(url) ||
-            config.cards.containsKey(key) ||
-            config.cards.containsKey(rawKey)
+        ArtworkKeys.isLikelyArtworkUrl(url) || isMapped(config, key, rawKey)
+
+    private fun isMapped(config: BridgeConfig, key: String, rawKey: String): Boolean =
+        config.cards.containsKey(key) || config.cards.containsKey(rawKey)
+
+    /** SHA-256 of the canonical and the raw URL, cached per URL. */
+    private fun keysFor(url: String): Pair<String, String> {
+        synchronized(keyCache) { keyCache[url]?.let { return it } }
+        val pair = ArtworkKeys.sha256(ArtworkKeys.canonicalize(url)) to ArtworkKeys.sha256(url)
+        synchronized(keyCache) { keyCache[url] = pair }
+        return pair
+    }
 
     private fun slotDesign(card: CardDesign, context: String): String? = when (context) {
         "tap", "quickdraw" -> card.tapDesignId ?: card.listDesignId
@@ -217,7 +230,9 @@ class ArtworkResponder(private val bridge: BridgeStore) {
                 flush = true
             }
         }
-        if (flush) flushCounters()
+        // Status writes go through the same single background writer as seen.json so the
+        // image-loading thread never waits on status.json I/O.
+        if (flush) seenWriter.execute { flushCounters() }
         return result
     }
 
@@ -272,6 +287,7 @@ class ArtworkResponder(private val bridge: BridgeStore) {
     private companion object {
         /** Built-in design used by "auto-skin new cards"; ArtworkCoordinator publishes this id. */
         const val FALLBACK_DESIGN_ID = "builtin_gradient"
+        const val KEY_CACHE_SIZE = 256
         const val SEEN_COOLDOWN_MS = 10 * 60 * 1000L
         const val SEEN_COMPACT_INTERVAL = 64
         const val STATUS_FLUSH_INTERVAL = 16

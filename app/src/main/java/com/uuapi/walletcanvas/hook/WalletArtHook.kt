@@ -2,6 +2,7 @@ package com.uuapi.walletcanvas.hook
 
 import com.uuapi.walletcanvas.core.model.HookSignatureSpec
 import com.uuapi.walletcanvas.core.model.StatusInfo
+import androidx.core.net.toUri
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
@@ -29,24 +30,45 @@ object WalletArtHook {
             val manual = config.hookSignatures.filter { it.enabled }
             var auto: List<HookSignatureSpec> = emptyList()
             if (config.autoImageLoaderHook) {
-                // Cached structural sites are trusted only while every one of them still
-                // resolves: a Wallet update that renames any of them invalidates the whole cache
-                // so the probe rescans instead of keeping a stale subset.
-                val rawCached = bridge.readAutoHooks()
-                val cached = rawCached.filter { AutoHookSites.resolves(classLoader, it) }
-                val structural = if (rawCached.isNotEmpty() && cached.size == rawCached.size) {
-                    android.util.Log.i("WalletCanvas", "auto probe: reusing ${cached.size} cached site(s)")
-                    cached
-                } else {
-                    if (rawCached.isNotEmpty()) {
-                        android.util.Log.i("WalletCanvas", "auto probe: ${rawCached.size - cached.size} cached site(s) stale, rescanning")
+                val walletStamp = AutoHookSites.walletStamp(classLoader)
+                val cache = bridge.readAutoHooksCache()
+                // The cache is keyed on the Wallet build fingerprint (APK path + mtime + size).
+                // A matching stamp is trusted as is — including an empty site list, which records
+                // that this build was already probed and nothing matched, so the dex scan is not
+                // repeated on every launch. A Wallet update changes the stamp and forces a rescan.
+                val reusable: List<HookSignatureSpec>? = when {
+                    cache == null -> null
+                    walletStamp != null && cache.walletStamp == walletStamp -> {
+                        android.util.Log.i("WalletCanvas", "auto probe: reusing ${cache.sites.size} cached site(s)")
+                        cache.sites
                     }
+                    walletStamp == null -> {
+                        // No fingerprint available: validate each cached site by reflection.
+                        val valid = cache.sites.filter { AutoHookSites.resolves(classLoader, it) }
+                        if (cache.sites.isNotEmpty() && valid.size == cache.sites.size) {
+                            android.util.Log.i("WalletCanvas", "auto probe: reusing ${valid.size} cached site(s)")
+                            valid
+                        } else {
+                            null
+                        }
+                    }
+                    else -> null
+                }
+                val structural = reusable ?: run {
+                    val stale = cache?.sites?.size ?: 0
+                    android.util.Log.i(
+                        "WalletCanvas",
+                        if (stale > 0) "auto probe: Wallet build changed, rescanning (cached $stale site(s))"
+                        else "auto probe: scanning Wallet build",
+                    )
+                    // Only a completed scan is a verdict about this Wallet build; if the probe
+                    // throws, nothing is cached so the next launch tries again.
                     val detected = runCatching { AutoHookSites.probe(classLoader) }.getOrElse { t ->
                         android.util.Log.w("WalletCanvas", "auto probe failed", t)
-                        emptyList()
+                        null
                     }
-                    bridge.writeAutoHooks(detected)
-                    detected
+                    if (detected != null) bridge.writeAutoHooks(detected, walletStamp)
+                    detected.orEmpty()
                 }
                 auto = (AutoHookSites.candidates() + structural)
                     .filterNot { candidate -> manual.any { AutoHookSites.sameSignature(it, candidate) } }
@@ -223,7 +245,7 @@ object WalletArtHook {
     private fun adaptArg(original: Any?, replacement: String): Any? {
         if (original is String) return replacement
         // Image loaders (Glide's model setter) also accept Uri models; Uri has no public String constructor.
-        if (original is android.net.Uri) return runCatching { android.net.Uri.parse(replacement) }.getOrNull()
+        if (original is android.net.Uri) return runCatching { replacement.toUri() }.getOrNull()
         val ctor = runCatching { original?.javaClass?.getConstructor(String::class.java) }.getOrNull()
             ?: return null
         return runCatching { ctor.newInstance(replacement) }.getOrNull()

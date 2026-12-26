@@ -1,5 +1,7 @@
 package com.uuapi.walletcanvas;
 
+import android.annotation.SuppressLint;
+
 import com.uuapi.walletcanvas.core.root.RootShell;
 import com.uuapi.walletcanvas.hook.WalletArtHook;
 
@@ -56,6 +58,8 @@ public class XposedMain extends XposedModule {
         }
     }
 
+    /** ActivityThread is hidden API; reading the process name is best effort and falls back to "". */
+    @SuppressLint("PrivateApi")
     private static String currentProcessName() {
         try {
             Object name = Class.forName("android.app.ActivityThread")

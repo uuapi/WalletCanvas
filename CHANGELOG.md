@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.15
+
+- **Hook 热路径减负**：`ArtworkResponder` 新增 URL → 卡身份摘要（规范化 / 原始两种键）的 256 条 LRU 缓存，一次卡面加载经过多个 setter 时不再重复做 `canonicalize` 与 SHA-256；`artworks/*.png` 的 PNG 校验结果按文件 stamp（修改时间 + 大小）缓存在 `BridgeStore`，命中时不再重复读文件头；命中计数 `flushCounters()` 改为投递到 `seen.json` 的单线程写入队列执行，不再在决策线程上写 `status.json`；隐私 / 演示 / 单卡隐藏的特殊图统一经 `BridgeStore.artworkUri()` 解析，Hook 侧不再自行拼接绝对路径。
+- **修复 `observe` 位点触发自动套肤**：`autoSkinNewCards` 现在只对用户配置的位点（非 `auto` 且非 `observe` 上下文）生效，`Uri.parse` 观察位点不再给未映射图片套用内置设计；`observe()` 先做卡面 URL 形态预筛，非卡面 URL 不读配置直接返回。
+- **自动探测负缓存**：`auto-hooks.json` 升级为 `{"version":3,"walletStamp":"…","sites":[...]}`。`walletStamp` 由 Wallet APK 的「路径 : 修改时间 : 长度」组成；启动时 stamp 相同则直接复用缓存（**包括空列表**——当前版本探测不到位点时不再每次冷启动都重扫 dex），stamp 变化或版本号不匹配才重扫并写回；APK 路径不可读时回退为逐条反射校验；探测抛异常时不写缓存。日志：`auto probe: reusing N cached site(s)` / `auto probe: Wallet build changed, rescanning (cached N site(s))` / `auto probe: scanning Wallet build`。
+- **「已识别卡面」口径**：状态页指标「已识别 URL」改名「已识别卡面」，按 `sha256` 去重后计数（副标题「来自 Wallet 卡面加载（去重后）」），诊断报告新增 `seenRecords` 记录原始条数。
+- **界面快照单次 `su` 批读**：新增 `RootShell.readTexts()`（一次 `su` 分段读取并用随机 nonce 标记切分）与 `BridgeStore.readUiSnapshot()`（批读失败自动回退逐文件读）；状态页、卡片页、设置页、设计管理、OneShot 与桌面小组件全部改走这一入口，打开页面时的 `su` 调用从 3 次降为 1 次。
+- **单元测试**：新增 `ArtworkResponderTest`（14 个用例：槽位与回退、规范化键与旧原始键映射、accent 哈希、禁用 / 隐藏卡、全局模式、自动套肤范围、轮换与规则、无 PNG / 非 http 放行、`observe` 记录范围）与 `BridgeStoreTest`（12 个用例：配置 / 状态 JSON 往返、批读与回退、seen 压缩与 limit、探测缓存往返 / 负缓存 / 旧版本拒绝、PNG URI 缓存失效）；共 5 个测试类 45 个用例。JVM 单测启用 `testOptions.unitTests.returnDefaultValues` 并引入真实 `org.json` 依赖。
+- **清理与 lint 归零**：删除未用代码（`ArtworkCoordinator` 的 `saveHookSignatures` / `addHookSignatures` / `sameSignature`）与 9 个未用 `ic_ui_*` drawable；改用 KTX（`prefs.edit { }`、`createBitmap`、`Bitmap.scale`、`Canvas.withTranslation`、`String.toUri`）；`mipmap-anydpi-v26` 改名 `mipmap-anydpi`；清单新增 `data_extraction_rules` 排除全部云备份与设备迁移；桌面小组件状态行改为单个带 compound drawable 的 `TextView`；移除未使用的 androidTest 依赖；对 `ActivityThread` 反射与 Wallet 私有目录绝对路径两处按设计所需的用法加定向 `@SuppressLint`。`lintDebug` 现为 **0 error / 0 warning**。
+- README / M0 探针指南同步：`auto-hooks.json` v3 与 `walletStamp` 语义、热路径缓存说明、「已识别卡面」去重口径。
+
 ## 0.1.14
 
 - **界面不再展示 Hook 位点**：删除手动位点编辑器 `HookSignatureScreen.kt` 与 `ACTION_OPEN_HOOK` 快捷方式（`shortcuts.xml` / `strings.xml` 同步清理）；设置页移除「Hook 位点」分区，原「自动探测卡面入口」开关改名「自动适配卡面入口」并移入「自动化」组；状态页移除「推荐位点」卡片与「配置 Hook 位点」入口，结论 / 指标 / 检查项改为「就绪 / 待处理」等面向用户的状态，不再显示位点数、观察位点、类名与方法名；卡片页空状态、桌面小组件、时间线（`HOOK → 适配`）、设置页说明与诊断入口文案统一去掉「Hook / 位点」措辞。底层 `hookSignatures` / `suggestedSites` / `autoSites` 字段与诊断报告保留。
