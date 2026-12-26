@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.12
+
+- UI 重构：全部页面改用 ApkUiKit 组件（`WcPageTitle`、`StyleBottomSheet`、`StyleButton`、`StyleIcon` 等）与品牌渐变 `WcBrandBrush`；新增 `WcPanel` 与共享组件；小组件背景与布局同步更新；内置 Material Symbols 矢量图标（Apache-2.0），移除旧 `ic_wc_*` 图标。
+- Hook 修复：`arg` 替换适配 `android.net.Uri` 模型参数（`Uri.parse` 回填 `file://`），并识别作为 URL 的 `Uri` 实参。
+- 卡面 URL 规范化：Google 图片 CDN 路径末尾的 `=w480` / `=s480-c` 尺寸后缀在匹配时被剥离，裸地址与带尺寸后缀的地址映射到同一张卡（新增单元测试）。
+- 实测：Google Wallet 26.46.1021153640 使用混淆类名 `pcm#i(java.lang.Object)` 作为 Glide 模型 setter；挂载为 `arg#0 · list` 后卡面替换生效，M0 探针指南补充已验证位点与排错说明。
+
 ## 0.1.11
 
 - 素材库 UI 重构为 ApkUiKit 组件：`SegmentedTabs` 切换来源、`StyleSearchField` 搜索、`StyleFilterChipRow` 按银行卡组织 / 卡种筛选、`ApkUiNotice` 版权提示、`ApkUiAdaptiveGrid` 双列卡片网格、`SkeletonBlock` 占位、`ApkUiErrorBlock` 重试、`EmptyState`（使用 ApkUiKit 内置 `ic_apkuikit_empty`）与 `ApkUiLoadMoreFooter` 分页。
