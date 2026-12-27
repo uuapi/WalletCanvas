@@ -13,13 +13,21 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.core.graphics.scale
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
@@ -65,10 +75,12 @@ import com.uuapi.apkuikit.StyleSwitch
 import com.uuapi.apkuikit.StyleTextField
 import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.apkuikit.motionDuration
+import com.uuapi.apkuikit.motionEnabled
 import com.uuapi.walletcanvas.R
 import com.uuapi.walletcanvas.core.artwork.ArtworkComposer
 import com.uuapi.walletcanvas.core.artwork.BadgeRegionMath
 import com.uuapi.walletcanvas.core.artwork.DesignCatalog
+import com.uuapi.walletcanvas.core.artwork.StickerCatalog
 import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.model.LayerSpec
@@ -164,6 +176,7 @@ fun DesignEditorScreen(
     var badgeTopFraction by remember { mutableFloatStateOf(0.24f) }
     var badgeRegion by remember { mutableStateOf<MosaicRect?>(null) }
     var pickingBadge by remember { mutableStateOf(false) }
+    var showStickers by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
     var undoStack by remember { mutableStateOf(listOf<EditorSnapshot>()) }
@@ -835,16 +848,52 @@ fun DesignEditorScreen(
                         onClick = { stickerPicker.launch("image/*") },
                     )
                 }
+                Spacer(Modifier.height(6.dp))
+                StyleButton(
+                    text = if (showStickers) "收起内置贴纸" else "内置贴纸（${StickerCatalog.all.size} 款）",
+                    icon = R.drawable.ic_ui_star,
+                    primary = showStickers,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { showStickers = !showStickers },
+                )
+                if (showStickers) {
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        StickerCatalog.all.forEach { sticker ->
+                            StickerTile(
+                                sticker = sticker,
+                                onClick = {
+                                    pushUndo()
+                                    layers = layers + LayerSpec(
+                                        name = "贴纸",
+                                        kind = "sticker",
+                                        text = sticker.id,
+                                        x = 0.08f,
+                                        y = 0.12f,
+                                        scale = 1f,
+                                    )
+                                    selectedLayer = layers.lastIndex
+                                    toast.success("已添加内置贴纸「${sticker.label}」")
+                                },
+                            )
+                        }
+                    }
+                }
                 if (layers.isEmpty()) {
                     Spacer(Modifier.height(8.dp))
-                    ApkUiKitText("还没有图层；点上面的按钮添加文字、色块、圆点或贴纸", role = ApkUiTextRole.Note)
+                    ApkUiKitText("还没有图层；点上面的按钮添加文字、色块、圆点、贴纸或内置贴纸", role = ApkUiTextRole.Note)
                 }
                 layers.forEachIndexed { index, layer ->
                     Spacer(Modifier.height(8.dp))
+                    val layerTag = if (layer.kind == "sticker") StickerCatalog.label(layer.text) else layer.text.take(8)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         StyleChip(
                             text = (if (selectedLayer == index) "● " else "○ ") +
-                                "${layer.name.ifBlank { layer.kind }} ${layer.text.take(8)}",
+                                "${layer.name.ifBlank { layer.kind }} $layerTag",
                             selected = selectedLayer == index,
                             onClick = { selectedLayer = index },
                             modifier = Modifier.weight(1f),
@@ -905,6 +954,13 @@ fun DesignEditorScreen(
                         Spacer(Modifier.height(4.dp))
                         ApkUiKitText("贴纸图层：用上面的位置 / 缩放 / 旋转 / 不透明度调整位置与大小", role = ApkUiTextRole.Note)
                     }
+                    if (layer.kind == "sticker") {
+                        Spacer(Modifier.height(4.dp))
+                        ApkUiKitText(
+                            "内置贴纸「${StickerCatalog.label(layer.text)}」：矢量绘制，放大不糊；用上面的位置 / 缩放 / 旋转 / 不透明度调整位置与大小",
+                            role = ApkUiTextRole.Note,
+                        )
+                    }
                     if (layer.kind == "text") {
                         Spacer(Modifier.height(8.dp))
                         StyleTextField(
@@ -949,18 +1005,21 @@ fun DesignEditorScreen(
                             onSelect = { idx -> updateLayer { it.copy(typeface = fonts[idx].first) } },
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    ApkUiKitText("图层颜色", role = ApkUiTextRole.Note)
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf(
-                            -1 to "白", 0xFF111827.toInt() to "黑", 0xFFEF4444.toInt() to "红",
-                            0xFF3B82F6.toInt() to "蓝", 0xFF22C55E.toInt() to "绿", 0xFFF59E0B.toInt() to "橙",
-                        ).forEach { (color, label) ->
-                            StyleChip(text = label, selected = layer.color == color, onClick = { updateLayer { it.copy(color = color) } })
+                    // Built-in stickers carry their own palette, so the tint chips are hidden for them.
+                    if (layer.kind != "sticker") {
+                        Spacer(Modifier.height(10.dp))
+                        ApkUiKitText("图层颜色", role = ApkUiTextRole.Note)
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(
+                                -1 to "白", 0xFF111827.toInt() to "黑", 0xFFEF4444.toInt() to "红",
+                                0xFF3B82F6.toInt() to "蓝", 0xFF22C55E.toInt() to "绿", 0xFFF59E0B.toInt() to "橙",
+                            ).forEach { (color, label) ->
+                                StyleChip(text = label, selected = layer.color == color, onClick = { updateLayer { it.copy(color = color) } })
+                            }
                         }
                     }
                 }
@@ -1176,6 +1235,52 @@ private fun EditorSwitchRow(
     }
 }
 
+
+/**
+ * One built-in sticker in the picker grid: the vector preview is rendered once, the tile springs
+ * down on press and snaps when motion is reduced.
+ */
+@Composable
+private fun StickerTile(sticker: StickerCatalog.Sticker, onClick: () -> Unit) {
+    val motion = motionEnabled()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && motion) 0.9f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        label = "stickerPress",
+    )
+    val preview = remember(sticker.id) {
+        runCatching { StickerCatalog.render(sticker.id, 96).asImageBitmap() }.getOrNull()
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
+            .padding(vertical = 4.dp),
+    ) {
+        Box(
+            Modifier.size(40.dp).graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }.clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (preview != null) {
+                Image(
+                    bitmap = preview,
+                    contentDescription = "内置贴纸 ${sticker.label}",
+                    modifier = Modifier.size(32.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        ApkUiKitText(sticker.label, role = ApkUiTextRole.Note, maxLines = 1)
+    }
+}
 
 internal fun recipeToJson(spec: DesignSpec): String = JSONObject().apply {
     put("templateId", spec.templateId.takeIf { it != "custom" } ?: "gradient")

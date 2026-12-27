@@ -323,6 +323,14 @@ object ArtworkComposer {
                     canvas.drawText(layer.text, startX, 0f, paint)
                 }
                 "dot" -> canvas.drawCircle(0f, 0f, h * 0.08f * layer.scale, paint)
+                "sticker" -> {
+                    // Built-in vector stickers share the imported sticker's footprint (top-left at
+                    // the layer anchor, width 30% of the card) so switching between them is seamless.
+                    val side = w * 0.3f * layer.scale
+                    if (side > 0f) {
+                        StickerCatalog.draw(canvas, layer.text.trim().lowercase(), side / 2f, side / 2f, side, paint.alpha)
+                    }
+                }
                 "image" -> {
                     val bmp = layer.imagePath?.let { path ->
                         runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()

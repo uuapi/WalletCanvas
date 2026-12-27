@@ -26,8 +26,9 @@ data class LayerSpec(
     val y: Float = 0f,
     val scale: Float = 1f,
     val alpha: Float = 1f,
-    /** shape | text | dot | image */
+    /** shape | text | dot | image | sticker */
     val kind: String = "shape",
+    /** Text for kind = text; built-in sticker id for kind = sticker. */
     val text: String = "",
     val color: Int = -1,
     /** Text size (for kind = text) as a fraction of card height. */
