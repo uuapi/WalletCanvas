@@ -14,12 +14,17 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.uuapi.apkuikit.ApkUiKitText
 import com.uuapi.apkuikit.ApkUiTextRole
+import com.uuapi.apkuikit.ConfirmDialog
 import com.uuapi.apkuikit.GroupCard
 import com.uuapi.apkuikit.SectionHeader
 import com.uuapi.apkuikit.SettingsActionRow
@@ -62,6 +67,7 @@ fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int, onRefres
     // Formatting is delegated to non-composable helpers to avoid non-observable locale reads.
     val events = stateStore.events()
     item(key = "timeline-header") {
+        var confirmClear by remember { mutableStateOf(false) }
         WcPageTitle("时间线", "记录换肤、还原与状态变更")
         Spacer(Modifier.height(12.dp))
         val latest = events.firstOrNull()
@@ -82,13 +88,26 @@ fun LazyListScope.TimelineScreen(stateStore: StateStore, revision: Int, onRefres
                 icon = R.drawable.ic_ui_delete,
                 title = "清空本地时间线",
                 summary = "仅清除本应用记录，不影响卡面设计",
-                onClick = {
-                    stateStore.clearTimeline()
-                    onRefresh()
-                },
+                onClick = { confirmClear = true },
             )
         }
         Spacer(Modifier.height(4.dp))
+        if (confirmClear) {
+            ConfirmDialog(
+                visible = true,
+                title = "清空本地时间线？",
+                message = "将删除本应用记录的全部时间线事件（共 ${events.size} 条），不影响卡面设计与卡面映射；此操作不可撤销。",
+                confirmLabel = "清空",
+                dismissLabel = "取消",
+                destructive = true,
+                onConfirm = {
+                    confirmClear = false
+                    stateStore.clearTimeline()
+                    onRefresh()
+                },
+                onDismiss = { confirmClear = false },
+            )
+        }
     }
 
     if (events.isEmpty()) {

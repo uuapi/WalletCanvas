@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.uuapi.apkuikit.ApkUiKitText
 import com.uuapi.apkuikit.ApkUiTextRole
+import com.uuapi.apkuikit.ConfirmDialog
 import com.uuapi.apkuikit.GroupCard
 import com.uuapi.apkuikit.MorphDigits
 import com.uuapi.apkuikit.RowDivider
@@ -125,6 +126,7 @@ fun LazyListScope.StatusScreen(
         val snapshot by rememberLoaded(revision) { loadStatusSnapshot(bridge, stateStore, context) }
         val scope = rememberCoroutineScope()
         var busy by remember { mutableStateOf(false) }
+        var confirmClearSeen by remember { mutableStateOf(false) }
         fun runAction(block: () -> ApplyResult) {
             if (busy) return
             busy = true
@@ -321,12 +323,7 @@ fun LazyListScope.StatusScreen(
                 icon = R.drawable.ic_ui_delete,
                 title = "清空已识别记录",
                 summary = "清除已记录的卡面加载地址，重新打开 Wallet 浏览卡片可再次识别",
-                onClick = {
-                    runAction {
-                        val ok = bridge.clearSeen()
-                        ApplyResult(ok, if (ok) "已清空已识别记录" else "清空失败，请检查 root 权限")
-                    }
-                },
+                onClick = { confirmClearSeen = true },
             )
         }
 
@@ -402,6 +399,24 @@ fun LazyListScope.StatusScreen(
                     formatTime(status.lastUpdate)
                 } else "暂无",
                 onClick = onRefresh,
+            )
+        }
+        if (confirmClearSeen) {
+            ConfirmDialog(
+                visible = true,
+                title = "清空已识别记录？",
+                message = "将清除已记录的 ${snap.seenCount} 张卡面加载地址（共 ${snap.seenRecords} 条记录），重新打开 Wallet 浏览卡片后可再次识别；此操作不可撤销。",
+                confirmLabel = "清空",
+                dismissLabel = "取消",
+                destructive = true,
+                onConfirm = {
+                    confirmClearSeen = false
+                    runAction {
+                        val ok = bridge.clearSeen()
+                        ApplyResult(ok, if (ok) "已清空已识别记录" else "清空失败，请检查 root 权限")
+                    }
+                },
+                onDismiss = { confirmClearSeen = false },
             )
         }
         Spacer(Modifier.height(104.dp))

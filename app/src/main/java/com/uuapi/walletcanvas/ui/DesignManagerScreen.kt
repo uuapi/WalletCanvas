@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -24,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.uuapi.apkuikit.ApkUiKitText
 import com.uuapi.apkuikit.ApkUiTextRole
+import com.uuapi.apkuikit.ConfirmDialog
 import com.uuapi.apkuikit.StyleBottomSheet
 import com.uuapi.apkuikit.StyleButton
 import com.uuapi.apkuikit.StyleTextField
@@ -31,6 +33,7 @@ import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.walletcanvas.R
 import com.uuapi.walletcanvas.core.artwork.DesignCatalog
 import com.uuapi.walletcanvas.core.model.ApplyResult
+import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import kotlinx.coroutines.Dispatchers
@@ -49,12 +52,14 @@ fun DesignManagerScreen(
     onDismiss: () -> Unit,
     onRefresh: () -> Unit,
 ) {
-    val configState by rememberLoaded(Unit) { bridge.readUiSnapshot(includeSeen = false).config }
+    var reload by remember { mutableIntStateOf(0) }
+    val configState by rememberLoaded(reload) { bridge.readUiSnapshot(includeSeen = false).config }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
     var renameId by remember { mutableStateOf<String?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var pendingDelete by remember { mutableStateOf<DesignSpec?>(null) }
 
     fun runAction(block: () -> ApplyResult) {
         if (busy) return
@@ -65,6 +70,8 @@ fun DesignManagerScreen(
             }
             busy = false
             if (result.ok) toast.success(result.message) else toast.error(result.message)
+            // The sheet keeps its own copy of the design list, so reload it after every action.
+            reload++
             onRefresh()
         }
     }
@@ -170,9 +177,10 @@ fun DesignManagerScreen(
                                         )
                                         StyleButton(
                                             text = "删除",
+                                            icon = R.drawable.ic_ui_delete,
                                             onClick = {
                                                 if (renameId == spec.id) renameId = null
-                                                runAction { coordinator.deleteDesign(spec.id) }
+                                                pendingDelete = spec
                                             },
                                             modifier = Modifier.weight(1f),
                                         )
@@ -207,5 +215,28 @@ fun DesignManagerScreen(
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    pendingDelete?.let { target ->
+        val usage = config?.cards?.values?.count { card ->
+            card.listDesignId == target.id || card.tapDesignId == target.id || target.id in card.rotateDesignIds
+        } ?: 0
+        ConfirmDialog(
+            visible = true,
+            title = "删除设计「${target.name.ifBlank { target.id }}」？",
+            message = if (usage > 0) {
+                "该设计已被 $usage 张卡套用，删除后会从这些卡片上移除（恢复原卡面）；此操作不可撤销。"
+            } else {
+                "删除后无法恢复；此操作不可撤销。"
+            },
+            confirmLabel = "删除",
+            dismissLabel = "取消",
+            destructive = true,
+            onConfirm = {
+                pendingDelete = null
+                runAction { coordinator.deleteDesign(target.id) }
+            },
+            onDismiss = { pendingDelete = null },
+        )
     }
 }
