@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,6 +21,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -957,9 +959,32 @@ fun DesignEditorScreen(
                     if (layer.kind == "sticker") {
                         Spacer(Modifier.height(4.dp))
                         ApkUiKitText(
-                            "内置贴纸「${StickerCatalog.label(layer.text)}」：矢量绘制，放大不糊；用上面的位置 / 缩放 / 旋转 / 不透明度调整位置与大小",
+                            "内置贴纸「${StickerCatalog.label(layer.text)}」：矢量绘制，放大不糊；下方可直接换款，位置与大小保持不变",
                             role = ApkUiTextRole.Note,
                         )
+                        Spacer(Modifier.height(8.dp))
+                        ApkUiKitText("更换贴纸", role = ApkUiTextRole.Note)
+                        Spacer(Modifier.height(2.dp))
+                        val currentSticker = layer.text.trim().lowercase()
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            StickerCatalog.all.forEach { sticker ->
+                                StickerTile(
+                                    sticker = sticker,
+                                    selected = sticker.id == currentSticker,
+                                    onClick = {
+                                        if (sticker.id != currentSticker) {
+                                            // One undo step per swap; keep position, scale, rotation and alpha as they are.
+                                            pushUndo()
+                                            updateLayer { it.copy(text = sticker.id) }
+                                            toast.success("已换成「${sticker.label}」")
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                     if (layer.kind == "text") {
                         Spacer(Modifier.height(8.dp))
@@ -1237,18 +1262,36 @@ private fun EditorSwitchRow(
 
 
 /**
- * One built-in sticker in the picker grid: the vector preview is rendered once, the tile springs
- * down on press and snaps when motion is reduced.
+ * One built-in sticker tile: the vector preview is rendered once, the tile springs down on press
+ * and snaps when motion is reduced. [selected] marks the sticker already used by the layer being
+ * edited.
  */
 @Composable
-private fun StickerTile(sticker: StickerCatalog.Sticker, onClick: () -> Unit) {
+private fun StickerTile(sticker: StickerCatalog.Sticker, selected: Boolean = false, onClick: () -> Unit) {
     val motion = motionEnabled()
+    val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && motion) 0.9f else 1f,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
         label = "stickerPress",
+    )
+    val shape = RoundedCornerShape(12.dp)
+    val container by animateColorAsState(
+        targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerHighest,
+        animationSpec = tween(durationMillis = motionDuration(180)),
+        label = "stickerContainer",
+    )
+    val ring by animateColorAsState(
+        targetValue = if (selected) scheme.primary else Color.Transparent,
+        animationSpec = tween(durationMillis = motionDuration(180)),
+        label = "stickerRing",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) scheme.primary else scheme.onSurface,
+        animationSpec = tween(durationMillis = motionDuration(180)),
+        label = "stickerLabel",
     )
     val preview = remember(sticker.id) {
         runCatching { StickerCatalog.render(sticker.id, 96).asImageBitmap() }.getOrNull()
@@ -1265,8 +1308,9 @@ private fun StickerTile(sticker: StickerCatalog.Sticker, onClick: () -> Unit) {
             Modifier.size(40.dp).graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-            }.clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            }.clip(shape)
+                .background(container)
+                .border(1.5.dp, ring, shape),
             contentAlignment = Alignment.Center,
         ) {
             if (preview != null) {
@@ -1278,7 +1322,7 @@ private fun StickerTile(sticker: StickerCatalog.Sticker, onClick: () -> Unit) {
             }
         }
         Spacer(Modifier.height(3.dp))
-        ApkUiKitText(sticker.label, role = ApkUiTextRole.Note, maxLines = 1)
+        ApkUiKitText(sticker.label, role = ApkUiTextRole.Note, maxLines = 1, color = labelColor)
     }
 }
 
