@@ -197,14 +197,14 @@ flowchart TB
 
 ### 图像合成管线
 
-`ArtworkComposer.compose(spec, original, badgeOverlay, accentSeed, targetWidth, namePainter)` 是预览与输出共用的唯一合成函数（`targetWidth` 供缩略图按目标宽度直接合成，无需先出全尺寸图再缩小）：
+`ArtworkComposer.compose(spec, original, badgeOverlay, badgeRegion, accentSeed, targetWidth, namePainter)` 是预览与输出共用的唯一合成函数（`targetWidth` 供缩略图按目标宽度直接合成，无需先出全尺寸图再缩小）：
 
 | 阶段 | 实现 |
 |---|---|
 | 底图 | 有 `sourcePath` 时解码本地图片并用 `Lanczos3Resampler`（3-lobe）缩放到目标尺寸；否则由 `DesignCatalog` 按模板程序化绘制 |
 | 色调 | `brightness`（0.2–2.0）与 `shade`（0–0.75）通过 `ColorMatrixColorFilter` 应用 |
 | 图层 | 按 `LayerSpec` 的 `x / y / scale / alpha / visible` 绘制（当前为占位圆角块，真实素材图层在 M1 接入） |
-| 徽标与卡名 | `preserveOriginalBadge` 且有 `badgeOverlay` 时叠回原徽标；`showCardName` 时先在底部叠一层渐隐暗角保证白字可读，再由 `namePainter` 绘制卡名；`accentFromCard` 时的色标为渐变胶囊并带高光点 |
+| 徽标与卡名 | `preserveOriginalBadge` 且有 `badgeOverlay` 时叠回原徽标（`badgeRegion` 存在时按框选矩形原位叠回，否则沿顶部通栏铺满卡面宽度）；`showCardName` 时先在底部叠一层渐隐暗角保证白字可读，再由 `namePainter` 绘制卡名；`accentFromCard` 时的色标为渐变胶囊并带高光点 |
 | 遮罩 | 传入 `original` 时以 `DST_IN` 应用原卡 alpha mask，保留圆角与透明区（合成器已支持，App 编译路径在 M1 传入原卡位图） |
 | 输出 | 默认 `1032 × 812`；传入原图时为原图 2× 尺寸；PNG 无损写入 `artworks/` |
 
@@ -290,6 +290,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 | **模板切换** | 10 套内置模板随时切回，与照片互斥 |
 | **参数调节** | 亮度（0.5–1.5）、阴影（0–0.6）、显示卡名与卡名文字（最多 24 字）写入 `DesignSpec`，合成器直接消费 |
 | **实时预览** | 每次参数变化在 `Dispatchers.IO` 调用 `ArtworkComposer.composeCard(spec, cardKey, targetWidth = 720)` 生成预览帧（720px 对屏幕预览足够清晰，拖动滑块更跟手），确认后再按全尺寸保存与导出 |
+| **原卡徽标** | 「保留原卡徽标与圆角」下载原卡面后，可用「徽标保留比例」裁剪顶部通栏，或「手动框选徽标区域」在原卡面上直接拖拽（框内拖动移动、四角手柄缩放、框外拖动重画，每次拖动记为一步撤销）；框选结果存为归一化矩形 `DesignSpec.badgeRegion`，合成时按同一矩形裁出并叠回原位，「恢复顶部通栏」可清除 |
 | **双槽位** | 套用目标为 `list` / `tap` / `both`，分别写 `listDesignId` / `tapDesignId` |
 | **设计配方** | 「复制配方」把参数导出为剪贴板 JSON；「粘贴配方」校验后回填模板、亮度、阴影、卡名与色标开关，方便分享与迁移 |
 | **保存并套用** | 生成 `custom_<时间戳>` 设计 → 发布 `artworks/<hash>.png` → 写映射 → 重启 Wallet |
@@ -379,7 +380,8 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 设计编辑器的「保留原卡徽标与圆角」开启后，App 通过 `INTERNET` 权限下载当前卡片的原始卡面到 `files/originals/<cardKey>.img`（`HttpURLConnection`，8s 连接 / 12s 读取超时）：
 
 - 原图作为 `original` 传入 `ArtworkComposer`，以 `DST_IN` 保留圆角与透明区；
-- 原图顶部区域裁剪为 `badgeOverlay`（高度比例由 `DesignSpec.badgeTopFraction` 控制，默认 24%，编辑器可在 8%–50% 之间滑动），按卡面宽度等比缩放叠回，保留发卡行徽标；
+- 未手动框选时，原图顶部通栏裁剪为 `badgeOverlay`（高度比例由 `DesignSpec.badgeTopFraction` 控制，默认 24%，编辑器可在 8%–50% 之间滑动），按卡面宽度等比缩放叠回，保留发卡行徽标；
+- 也可在编辑器里「手动框选徽标区域」：直接在原卡面上拖拽出要保留的矩形（框内拖动移动、四角手柄缩放、框外拖动重画），归一化坐标写入 `DesignSpec.badgeRegion`，合成器按同一矩形从原图裁出并叠回原位，不再拉伸成通栏；「恢复顶部通栏」清除该字段即回到顶部比例模式。几何计算集中在 `BadgeRegionMath`（夹紧、最小边 6%、任意角点拖拽、命中测试与像素裁剪），随配置一起持久化；
 - 下载失败会回退关闭开关并提示（部分卡面 URL 可能依赖 Wallet 登录态或已过期）；
 - `DesignSpec.originalPath` 与 `preserveOriginalBadge` 一并写入 `config.json`，重新合成时同样生效。
 
@@ -656,7 +658,7 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 | 自愈巡检 | — | — | **✓（打开应用时 + 手动触发）** |
 | Wallet 更新告警 | — | — | **✓（版本变化且卡面入口未就绪时提示）** |
 | 智能位点推荐 | — | 自适应发现 | **✓（内置 Glide / Coil 自动位点调用栈反推，仅内部诊断）** |
-| 原卡保留换肤 | 保留圆角 / 透明区 | — | **✓（下载原图：圆角遮罩 + 徽标保留）** |
+| 原卡保留换肤 | 保留圆角 / 透明区 | — | **✓（下载原图：圆角遮罩 + 徽标保留，支持在原卡上手动框选徽标区域）** |
 | 多图层 / 主色 / 定时轮换 | — | 照片编辑器 | **✓（文字 / 色块 / 圆点图层、照片主色叠加、深色 / 定时 / 每日轮换）** |
 | 文件级备份 / OneShot | — | ZIP 备份 | **✓（JSON 文件导入导出、OneShot 界面）** |
 | 模板与图案 | — | 6 套 | **10 套（弥散 / 棱镜 / 碳纤 / 颗粒 / 条纹 / 圆点 / 网格 / 波浪 / 斜切 / 自定义双色渐变）** |
@@ -694,7 +696,8 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 - [x] **0.1.14**：界面不再展示 Hook 位点（移除位点编辑器、「推荐位点」卡片及状态页 / 卡片页 / 设置页 / 小组件中的类名与位点数文案，删除 `ACTION_OPEN_HOOK` 快捷方式），自动适配开关移入「自动化」；修复探测缓存部分失效时不重扫、候选上限在反射确认前被占满的问题
 - [x] **0.1.15**：Hook 热路径减负（URL → 卡身份摘要 LRU 缓存、PNG 校验按文件 stamp 缓存、计数 flush 异步落盘、特殊图路径统一走 `BridgeStore.artworkUri`）；修复 `observe` 位点触发自动套肤；探测缓存升级 v3（`walletStamp` 命中即复用，含空列表负缓存）；「已识别卡面」按 `sha256` 去重；界面快照单次 `su` 批读并失败回退；新增 24 个单测（共 45 个）；清理未用代码 / 资源与 KTX 迁移，`lintDebug` 归零
 - [x] **0.1.16**：未套用卡面时在「卡片」列表与「选择卡面」面板显示原卡面缩略图（`OriginalArt`：从原卡面 URL 下载、规范化 URL 键磁盘缓存、进程内 LRU、失败回退占位图，不影响换肤 / 还原）
-- [ ] **M1**：原卡徽标区域手动框选；贴纸内置素材库
+- [x] **0.1.21**：原卡徽标区域手动框选（编辑器在原卡面上拖拽 / 缩放框选保留区域，`DesignSpec.badgeRegion` 持久化并在合成时原位叠回；新增 10 个单测，共 55 个）
+- [ ] **M1（剩余）**：贴纸内置素材库
 - [ ] **M2**：中英双语界面（文案抽取到 `strings.xml` + `values-en`）
 - [ ] **M3**：差异化能力（F1–F9 / U1–U6）：品牌基因保留换肤增强、场景化自动换肤扩展、相似卡防混淆增强
 

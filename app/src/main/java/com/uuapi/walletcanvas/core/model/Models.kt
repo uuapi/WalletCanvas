@@ -44,7 +44,7 @@ data class LayerSpec(
     val imagePath: String? = null,
 )
 
-/** Fractional rectangle (0..1 of card size) redacted with a mosaic before layers are drawn. */
+/** Fractional rectangle (0..1 of card size): a mosaic redaction area, or the kept badge region. */
 data class MosaicRect(
     val x: Float = 0.55f,
     val y: Float = 0.72f,
@@ -86,6 +86,8 @@ data class DesignSpec(
     val borderWidth: Float = 0f,
     /** Top fraction of the original card art kept as badge overlay (0.08–0.5). */
     val badgeTopFraction: Float = 0.24f,
+    /** Manual normalized rect of the original card art kept as badge overlay; null = top band. */
+    val badgeRegion: MosaicRect? = null,
     val updatedAt: Long = System.currentTimeMillis(),
 )
 

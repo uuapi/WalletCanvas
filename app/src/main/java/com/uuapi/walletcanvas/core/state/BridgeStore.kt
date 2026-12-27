@@ -1,5 +1,6 @@
 package com.uuapi.walletcanvas.core.state
 
+import com.uuapi.walletcanvas.core.artwork.BadgeRegionMath
 import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.CardDesign
 import com.uuapi.walletcanvas.core.model.DesignSpec
@@ -382,6 +383,10 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
             put("shine", d.shine); put("borderColor", d.borderColor)
             put("borderWidth", d.borderWidth.toDouble())
             put("badgeTopFraction", d.badgeTopFraction.toDouble())
+            put("badgeRegion", d.badgeRegion?.let { r -> JSONObject().apply {
+                put("x", r.x.toDouble()); put("y", r.y.toDouble())
+                put("w", r.w.toDouble()); put("h", r.h.toDouble())
+            } })
             put("mosaicRects", JSONArray().apply {
                 d.mosaicRects.forEach { r -> put(JSONObject().apply {
                     put("x", r.x.toDouble()); put("y", r.y.toDouble())
@@ -462,6 +467,14 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                 borderColor = o.optInt("borderColor", 0),
                 borderWidth = o.optDouble("borderWidth", 0.0).toFloat(),
                 badgeTopFraction = o.optDouble("badgeTopFraction", 0.24).toFloat(),
+                badgeRegion = o.optJSONObject("badgeRegion")?.let { r ->
+                    BadgeRegionMath.normalize(
+                        r.optDouble("x", 0.0).toFloat(),
+                        r.optDouble("y", 0.0).toFloat(),
+                        r.optDouble("w", 1.0).toFloat(),
+                        r.optDouble("h", 0.24).toFloat(),
+                    )
+                },
                 updatedAt = o.optLong("updatedAt"),
             )
         }

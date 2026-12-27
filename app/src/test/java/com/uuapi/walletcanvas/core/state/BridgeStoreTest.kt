@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.json.JSONObject
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
@@ -80,6 +81,7 @@ class BridgeStoreTest {
                 borderColor = 0xFFABCDEF.toInt(),
                 borderWidth = 0.02f,
                 badgeTopFraction = 0.3f,
+                badgeRegion = MosaicRect(0.05f, 0.04f, 0.42f, 0.2f),
                 updatedAt = 123456789L,
             ),
         ),
@@ -107,6 +109,26 @@ class BridgeStoreTest {
         val config = sampleConfig()
         assertTrue(bridge.writeConfig(config))
         assertEquals(config, bridge.readConfig())
+    }
+
+    @Test fun design_without_badge_region_reads_as_null() {
+        val o = JSONObject().apply { put("id", "d"); put("name", "n") }
+        assertNull(BridgeStore.designFromJson(o).badgeRegion)
+    }
+
+    @Test fun design_badge_region_is_normalized_when_read() {
+        val o = JSONObject().apply {
+            put("id", "d"); put("name", "n")
+            put("badgeRegion", JSONObject().apply {
+                put("x", 0.95); put("y", -0.2); put("w", 0.4); put("h", 0.01)
+            })
+        }
+        val region = BridgeStore.designFromJson(o).badgeRegion
+        assertNotNull(region)
+        assertEquals(0.6f, region!!.x, 1e-4f)
+        assertEquals(0f, region.y, 1e-4f)
+        assertEquals(0.4f, region.w, 1e-4f)
+        assertEquals(0.06f, region.h, 1e-4f)
     }
 
     @Test fun status_json_round_trip_preserves_every_field() {

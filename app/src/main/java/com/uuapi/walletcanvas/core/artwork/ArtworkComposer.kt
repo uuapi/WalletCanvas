@@ -99,13 +99,17 @@ object ArtworkComposer {
         val original = spec.originalPath?.let { path ->
             runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
         }
+        val badgeRegion = if (spec.preserveOriginalBadge) {
+            spec.badgeRegion?.let { BadgeRegionMath.normalize(it.x, it.y, it.w, it.h) }
+        } else null
         val badge = if (spec.preserveOriginalBadge && original != null) {
-            cropTopBand(original, spec.badgeTopFraction)
+            if (badgeRegion != null) cropRegion(original, badgeRegion) else cropTopBand(original, spec.badgeTopFraction)
         } else null
         return compose(
             spec = spec,
             original = original,
             badgeOverlay = badge,
+            badgeRegion = badgeRegion,
             accentSeed = if (spec.accentFromCard) cardKey else null,
             targetWidth = targetWidth,
             namePainter = { canvas, rect ->
@@ -127,10 +131,18 @@ object ArtworkComposer {
         return Bitmap.createBitmap(src, 0, 0, src.width, h)
     }
 
+    /** Crops the manually selected badge region of the original card art (pixel rect from BadgeRegionMath). */
+    private fun cropRegion(src: Bitmap, region: MosaicRect): Bitmap {
+        val r = BadgeRegionMath.crop(src.width, src.height, region)
+        return Bitmap.createBitmap(src, r[0], r[1], r[2], r[3])
+    }
+
     fun compose(
         spec: DesignSpec,
         original: Bitmap?,
         badgeOverlay: Bitmap? = null,
+        /** Manual badge region in card fractions; when set the overlay is drawn back into that same rect. */
+        badgeRegion: MosaicRect? = null,
         accentSeed: String? = null,
         targetWidth: Int? = null,
         namePainter: (Canvas, Rect) -> Unit = { _, _ -> },
@@ -190,7 +202,11 @@ object ArtworkComposer {
             drawLayer(canvas, layer, w, h)
         }
         if (spec.preserveOriginalBadge && badgeOverlay != null) {
-            val dst = RectF(0f, 0f, w.toFloat(), w.toFloat() * badgeOverlay.height / badgeOverlay.width)
+            // A manually picked region goes back exactly where it was on the original card; the
+            // default top band still stretches across the full card width.
+            val dst = badgeRegion?.let { r ->
+                RectF(r.x * w, r.y * h, (r.x + r.w) * w, (r.y + r.h) * h)
+            } ?: RectF(0f, 0f, w.toFloat(), w.toFloat() * badgeOverlay.height / badgeOverlay.width)
             canvas.drawBitmap(badgeOverlay, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         }
         if (spec.showCardName && spec.cardName.isNotBlank()) {

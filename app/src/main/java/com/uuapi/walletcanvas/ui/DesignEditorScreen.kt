@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -66,6 +67,7 @@ import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.apkuikit.motionDuration
 import com.uuapi.walletcanvas.R
 import com.uuapi.walletcanvas.core.artwork.ArtworkComposer
+import com.uuapi.walletcanvas.core.artwork.BadgeRegionMath
 import com.uuapi.walletcanvas.core.artwork.DesignCatalog
 import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.DesignSpec
@@ -112,6 +114,7 @@ private data class EditorSnapshot(
     val borderColor: Int,
     val borderWidth: Float,
     val badgeTopFraction: Float,
+    val badgeRegion: MosaicRect?,
 )
 
 /**
@@ -159,6 +162,8 @@ fun DesignEditorScreen(
     var borderColor by remember { mutableIntStateOf(0) }
     var borderWidth by remember { mutableFloatStateOf(0.012f) }
     var badgeTopFraction by remember { mutableFloatStateOf(0.24f) }
+    var badgeRegion by remember { mutableStateOf<MosaicRect?>(null) }
+    var pickingBadge by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
     var undoStack by remember { mutableStateOf(listOf<EditorSnapshot>()) }
@@ -170,11 +175,22 @@ fun DesignEditorScreen(
     // design instead of piling up a new custom_<timestamp> entry on every tap.
     val draftId = remember { "custom_${System.currentTimeMillis()}" }
 
+    // The original card art is only decoded while the badge-region picker is open.
+    val badgeFrame by produceState<ImageBitmap?>(initialValue = null, pickingBadge, originalPath) {
+        value = if (pickingBadge && originalPath != null) {
+            withContext(Dispatchers.IO) {
+                runCatching { BitmapFactory.decodeFile(originalPath) }.getOrNull()?.asImageBitmap()
+            }
+        } else {
+            null
+        }
+    }
+
     fun snapshot(): EditorSnapshot = EditorSnapshot(
         templateId, photoPath, brightness, shade, showName, cardName, accent,
         preserveOriginal, originalPath, tintEnabled, tintColor, layers, selectedLayer,
         gradientStart, gradientEnd, gradientAngle, showOriginal, mosaicRects, selectedMosaic,
-        photoRotation, photoFlip, shine, borderColor, borderWidth, badgeTopFraction,
+        photoRotation, photoFlip, shine, borderColor, borderWidth, badgeTopFraction, badgeRegion,
     )
 
     fun restore(s: EditorSnapshot) {
@@ -203,6 +219,7 @@ fun DesignEditorScreen(
         borderColor = s.borderColor
         borderWidth = s.borderWidth
         badgeTopFraction = s.badgeTopFraction
+        badgeRegion = s.badgeRegion
     }
 
     fun pushUndo() {
@@ -258,6 +275,7 @@ fun DesignEditorScreen(
         borderColor = if (borderColor != 0) borderColor else 0,
         borderWidth = if (borderColor != 0) borderWidth else 0f,
         badgeTopFraction = badgeTopFraction,
+        badgeRegion = if (preserveOriginal) badgeRegion else null,
         updatedAt = updatedAt,
     )
 
@@ -352,7 +370,7 @@ fun DesignEditorScreen(
         templateId, photoPath, brightness, shade, showName, cardName, accent,
         preserveOriginal, originalPath, tintEnabled, tintColor, layers,
         gradientStart, gradientEnd, gradientAngle, showOriginal, mosaicRects,
-        photoRotation, photoFlip, shine, borderColor, borderWidth, badgeTopFraction,
+        photoRotation, photoFlip, shine, borderColor, borderWidth, badgeTopFraction, badgeRegion,
     ) {
         if (showOriginal && originalPath != null) {
             val original = withContext(Dispatchers.IO) {
@@ -621,11 +639,12 @@ fun DesignEditorScreen(
             WcPanel {
                 EditorSwitchRow(
                     title = "保留原卡徽标与圆角",
-                    summary = "下载原卡面，保留顶部徽标区域并作为圆角遮罩",
+                    summary = "下载原卡面，保留徽标区域（可按比例或手动框选）并作为圆角遮罩",
                     checked = preserveOriginal,
                     onChange = { enabled ->
                         if (!enabled) {
                             preserveOriginal = false
+                            pickingBadge = false
                         } else {
                             preserveOriginal = true
                             scope.launch {
@@ -647,15 +666,73 @@ fun DesignEditorScreen(
                 )
                 if (preserveOriginal && originalPath != null) {
                     Spacer(Modifier.height(6.dp))
-                    EditorSlider(
-                        label = "徽标保留比例",
-                        valueText = "${(badgeTopFraction * 100).toInt()}%",
-                        value = badgeTopFraction,
-                        range = 0.08f..0.5f,
-                        onChange = { badgeTopFraction = it },
-                        onBegin = { beginSlider() },
-                        onFinish = { endSlider() },
-                    )
+                    if (badgeRegion == null) {
+                        // No manual region yet: keep the classic full-width top band with its slider.
+                        EditorSlider(
+                            label = "徽标保留比例",
+                            valueText = "${(badgeTopFraction * 100).toInt()}%",
+                            value = badgeTopFraction,
+                            range = 0.08f..0.5f,
+                            onChange = { badgeTopFraction = it },
+                            onBegin = { beginSlider() },
+                            onFinish = { endSlider() },
+                        )
+                    } else {
+                        val region = badgeRegion ?: BadgeRegionMath.topBand(badgeTopFraction)
+                        ApkUiKitText(
+                            "已手动框选徽标区域：横向保留 ${(region.w * 100).toInt()}%，纵向保留 ${(region.h * 100).toInt()}%",
+                            role = ApkUiTextRole.Note,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        StyleButton(
+                            text = when {
+                                pickingBadge -> "完成框选"
+                                badgeRegion == null -> "手动框选徽标区域"
+                                else -> "调整框选区域"
+                            },
+                            primary = pickingBadge,
+                            modifier = Modifier.weight(1f),
+                            onClick = { pickingBadge = !pickingBadge },
+                        )
+                        if (badgeRegion != null) {
+                            StyleButton(
+                                text = "恢复顶部通栏",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    pushUndo()
+                                    badgeRegion = null
+                                    pickingBadge = false
+                                },
+                            )
+                        }
+                    }
+                    if (pickingBadge) {
+                        Spacer(Modifier.height(8.dp))
+                        val frame = badgeFrame
+                        if (frame != null) {
+                            BadgeRegionPicker(
+                                image = frame,
+                                region = badgeRegion ?: BadgeRegionMath.topBand(badgeTopFraction),
+                                onRegionChange = { badgeRegion = it },
+                                onGestureStart = { beginSlider() },
+                                onGestureEnd = { endSlider() },
+                            )
+                        } else {
+                            Box(
+                                Modifier.fillMaxWidth().aspectRatio(1.586f),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                WcSpinner(size = 22, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        ApkUiKitText(
+                            "在原卡面上拖动框选要保留的徽标区域：框内拖动可移动，拖动四角可缩放，框外拖动可重新框选。",
+                            role = ApkUiTextRole.Note,
+                        )
+                    }
                 }
                 if (originalPath != null) {
                     Spacer(Modifier.height(4.dp))
