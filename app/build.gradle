@@ -62,6 +62,26 @@ android {
     kotlin {
         compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
     }
+    // The app UI is Chinese-only; keep only Simplified Chinese and English library strings
+    // instead of shipping translations for dozens of other locales.
+    androidResources {
+        localeFilters += ['zh-rCN', 'en']
+    }
+    packaging {
+        resources {
+            // Licence texts from third-party libraries are not needed at runtime.
+            excludes += [
+                'META-INF/**/LICENSE*',
+                'META-INF/**/NOTICE*',
+                'META-INF/*LICENSE*',
+                'META-INF/*NOTICE*',
+            ]
+        }
+        // Compress dex and native libraries inside the APK: the download shrinks noticeably at
+        // the cost of extracting them once during installation (handled by the system).
+        dex { useLegacyPackaging = true }
+        jniLibs { useLegacyPackaging = true }
+    }
     lint {
         checkReleaseBuilds = false
         disable 'OldTargetApi'
@@ -82,8 +102,6 @@ dependencies {
     implementation composeBom
     implementation 'androidx.compose.material3:material3:1.5.0'
     implementation 'androidx.activity:activity-compose:1.13.0'
-    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0'
-    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.10.0'
     implementation 'androidx.core:core-ktx:1.19.1'
 
     // uuapi/ApkUiKit: COUI / MIUIX / Mochi / Material 3 four skins, palette engine, controls

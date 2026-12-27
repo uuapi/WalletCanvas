@@ -510,7 +510,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 |---|---|
 | 单元测试 | 5 个 JVM 测试类共 **45 个用例**（`OriginalArt` 的原卡面下载依赖真实网络与 Android `BitmapFactory`，未纳入 JVM 单测）：`ArtworkKeysTest`（13，摘要 / 规范化 / 自动位点签名去重 / `artworkHash`）、`CardLibraryTest`（3）、`AutoHookSitesTest`（3，位点签名去重）、`ArtworkResponderTest`（14，槽位与回退、规范化键与旧原始键映射、accent 哈希、禁用 / 隐藏卡、全局模式、自动套肤范围、轮换与规则、无 PNG / 非 http 放行、`observe` 记录范围）、`BridgeStoreTest`（12，配置 / 状态 JSON 往返、界面快照批读与回退、seen 压缩与 limit、探测缓存往返 / 负缓存 / 旧版本拒绝、PNG URI 缓存失效）；JVM 单测启用 `returnDefaultValues` 并使用真实 `org.json` 依赖 |
 | 静态检查 | CI 运行 `lintDebug`，当前 **0 error / 0 warning**（仅 `ActivityThread` 反射与 Wallet 私有目录绝对路径两处按设计所需，用定向 `@SuppressLint` 标注） |
-| 体积 | R8 + `shrinkResources` 后 Release APK 约 **4.8 MB**（keep 规则只保留 `XposedMain`、`libxposed.**`、`hook.**`） |
+| 体积 | R8 + `shrinkResources` + `-repackageclasses` 后 Release APK 约 **2.6 MB**（未签名；0.1.25 为 5.38 MB）。体积控制：`localeFilters` 只保留 `zh-rCN` / `en` 语言资源，`packaging` 压缩 dex 与原生库（`useLegacyPackaging`，安装时由系统解压一次，安装后占用略增）并排除第三方 LICENSE / NOTICE 文本；keep 规则只保留 `XposedMain`、`libxposed.**`、`hook.**` |
 | 产物断言 | CI 在签名前校验 APK 含 `META-INF/xposed/{java_init.list,module.prop,scope.list}` 且 dex 中存在 `com/uuapi/walletcanvas/XposedMain`，防止 R8 裁剪导致「装上但没有任何 Hook」 |
 | 版本号 | 根目录 [`VERSION`](VERSION) 为人工基准：CI 取最新 tag 的版本，`VERSION` 更新则直接使用，否则自动 patch +1；`versionCode` 取最新 tag 的 code + 1；通过 `-PwalletcanvasVersionCode` / `-PwalletcanvasVersionName` 传入 Gradle，本地构建回退 `1` / `dev-local`；release tag 为 `<versionCode>-<versionName>` |
 | 签名 | CI 用 [`uuapi/apkautosign@v1`](https://github.com/uuapi/apkautosign)，密钥只存在于 runner 临时目录；`SIGNING_CERT_SHA256` 指纹不符直接失败 |
@@ -703,6 +703,7 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 - [x] **0.1.23**：内置贴纸就地换款（选中贴纸图层后在面板内横向换款，当前贴纸高亮，换款保留位置 / 缩放 / 旋转 / 不透明度并记一步撤销；瓦片按下回弹与选中高亮遵循减弱动效设置）
 - [x] **0.1.24**：编辑器撤销补齐（删除图层 / 打码区域、图层颜色 / 粗体 / 阴影 / 对齐 / 字体切换、打码区域增删均可撤销；图层与打码的全部滑杆改用带起止回调的滑块，一次拖动只记一步撤销，重复点当前选项不产生多余记录）
 - [x] **0.1.25**：全局体验修补（设计管理弹窗在重命名 / 删除 / 导入后立即刷新设计列表；删除设计、清空本地时间线、清空已识别记录统一先弹确认并说明影响范围；`rememberLoaded` 刷新时保留旧数据，状态页与设置页刷新不再闪现「正在读取…」占位）
+- [x] **0.1.26**：安装包瘦身（Release APK 5.38 MB → 约 2.7 MB：语言资源只保留简体中文与英文、dex 与原生库压缩存放、排除第三方许可证文本、R8 将重命名的类归入同一包；移除未直接使用的 lifecycle 显式依赖；57 个单测与 lint 保持通过）
 - [ ] **M2**：中英双语界面（文案抽取到 `strings.xml` + `values-en`）
 - [ ] **M3**：差异化能力（F1–F9 / U1–U6）：品牌基因保留换肤增强、场景化自动换肤扩展、相似卡防混淆增强
 
