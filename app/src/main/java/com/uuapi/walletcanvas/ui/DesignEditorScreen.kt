@@ -72,7 +72,6 @@ import com.uuapi.apkuikit.StyleButton
 import com.uuapi.apkuikit.StyleChip
 import com.uuapi.apkuikit.StyleColorPicker
 import com.uuapi.apkuikit.StyleSlider
-import com.uuapi.apkuikit.StyleSliderRow
 import com.uuapi.apkuikit.StyleSwitch
 import com.uuapi.apkuikit.StyleTextField
 import com.uuapi.apkuikit.ToastHostState
@@ -905,6 +904,7 @@ fun DesignEditorScreen(
                             text = "删除",
                             icon = R.drawable.ic_ui_delete,
                             onClick = {
+                                pushUndo()
                                 layers = layers.filterIndexed { i, _ -> i != index }
                                 if (selectedLayer == index) selectedLayer = -1
                                 else if (selectedLayer > index) selectedLayer--
@@ -917,40 +917,50 @@ fun DesignEditorScreen(
                 val layer = layers[selectedLayer]
                 Spacer(Modifier.height(8.dp))
                 WcPanel {
-                    StyleSliderRow(
+                    EditorSlider(
                         label = "横向位置",
                         valueText = "%.2f".format(layer.x),
                         value = layer.x,
-                        onValueChange = { v -> updateLayer { it.copy(x = v) } },
-                        valueRange = 0f..1f,
+                        range = 0f..1f,
+                        onChange = { v -> updateLayer { it.copy(x = v) } },
+                        onBegin = { beginSlider() },
+                        onFinish = { endSlider() },
                     )
-                    StyleSliderRow(
+                    EditorSlider(
                         label = "纵向位置",
                         valueText = "%.2f".format(layer.y),
                         value = layer.y,
-                        onValueChange = { v -> updateLayer { it.copy(y = v) } },
-                        valueRange = 0f..1f,
+                        range = 0f..1f,
+                        onChange = { v -> updateLayer { it.copy(y = v) } },
+                        onBegin = { beginSlider() },
+                        onFinish = { endSlider() },
                     )
-                    StyleSliderRow(
+                    EditorSlider(
                         label = "缩放",
                         valueText = "%.2f".format(layer.scale),
                         value = layer.scale,
-                        onValueChange = { v -> updateLayer { it.copy(scale = v) } },
-                        valueRange = 0.3f..3f,
+                        range = 0.3f..3f,
+                        onChange = { v -> updateLayer { it.copy(scale = v) } },
+                        onBegin = { beginSlider() },
+                        onFinish = { endSlider() },
                     )
-                    StyleSliderRow(
+                    EditorSlider(
                         label = "不透明度",
                         valueText = "%.2f".format(layer.alpha),
                         value = layer.alpha,
-                        onValueChange = { v -> updateLayer { it.copy(alpha = v) } },
-                        valueRange = 0f..1f,
+                        range = 0f..1f,
+                        onChange = { v -> updateLayer { it.copy(alpha = v) } },
+                        onBegin = { beginSlider() },
+                        onFinish = { endSlider() },
                     )
-                    StyleSliderRow(
+                    EditorSlider(
                         label = "旋转",
                         valueText = "${layer.rotation.toInt()}°",
                         value = layer.rotation,
-                        onValueChange = { v -> updateLayer { it.copy(rotation = v) } },
-                        valueRange = 0f..360f,
+                        range = 0f..360f,
+                        onChange = { v -> updateLayer { it.copy(rotation = v) } },
+                        onBegin = { beginSlider() },
+                        onFinish = { endSlider() },
                     )
                     if (layer.kind == "image") {
                         Spacer(Modifier.height(4.dp))
@@ -996,20 +1006,22 @@ fun DesignEditorScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(6.dp))
-                        StyleSliderRow(
+                        EditorSlider(
                             label = "字号",
                             valueText = "%.2f".format(layer.size),
                             value = layer.size,
-                            onValueChange = { v -> updateLayer { it.copy(size = v) } },
-                            valueRange = 0.03f..0.15f,
+                            range = 0.03f..0.15f,
+                            onChange = { v -> updateLayer { it.copy(size = v) } },
+                            onBegin = { beginSlider() },
+                            onFinish = { endSlider() },
                         )
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             ApkUiKitText("粗体", role = ApkUiTextRole.Note, modifier = Modifier.weight(1f))
-                            StyleSwitch(checked = layer.bold, onCheckedChange = { v -> updateLayer { it.copy(bold = v) } })
+                            StyleSwitch(checked = layer.bold, onCheckedChange = { v -> if (layer.bold != v) { pushUndo(); updateLayer { it.copy(bold = v) } } })
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             ApkUiKitText("文字阴影", role = ApkUiTextRole.Note, modifier = Modifier.weight(1f))
-                            StyleSwitch(checked = layer.shadow, onCheckedChange = { v -> updateLayer { it.copy(shadow = v) } })
+                            StyleSwitch(checked = layer.shadow, onCheckedChange = { v -> if (layer.shadow != v) { pushUndo(); updateLayer { it.copy(shadow = v) } } })
                         }
                         Spacer(Modifier.height(8.dp))
                         ApkUiKitText("对齐", role = ApkUiTextRole.Note)
@@ -1018,7 +1030,10 @@ fun DesignEditorScreen(
                         SegmentedTabs(
                             options = aligns.map { it.second },
                             selectedIndex = aligns.indexOfFirst { it.first == layer.align }.coerceAtLeast(0),
-                            onSelect = { idx -> updateLayer { it.copy(align = aligns[idx].first) } },
+                            onSelect = { idx ->
+                                val next = aligns[idx].first
+                                if (layer.align != next) { pushUndo(); updateLayer { it.copy(align = next) } }
+                            },
                         )
                         Spacer(Modifier.height(8.dp))
                         ApkUiKitText("字体", role = ApkUiTextRole.Note)
@@ -1027,7 +1042,10 @@ fun DesignEditorScreen(
                         SegmentedTabs(
                             options = fonts.map { it.second },
                             selectedIndex = fonts.indexOfFirst { it.first == layer.typeface }.coerceAtLeast(0),
-                            onSelect = { idx -> updateLayer { it.copy(typeface = fonts[idx].first) } },
+                            onSelect = { idx ->
+                                val next = fonts[idx].first
+                                if (layer.typeface != next) { pushUndo(); updateLayer { it.copy(typeface = next) } }
+                            },
                         )
                     }
                     // Built-in stickers carry their own palette, so the tint chips are hidden for them.
@@ -1043,7 +1061,9 @@ fun DesignEditorScreen(
                                 -1 to "白", 0xFF111827.toInt() to "黑", 0xFFEF4444.toInt() to "红",
                                 0xFF3B82F6.toInt() to "蓝", 0xFF22C55E.toInt() to "绿", 0xFFF59E0B.toInt() to "橙",
                             ).forEach { (color, label) ->
-                                StyleChip(text = label, selected = layer.color == color, onClick = { updateLayer { it.copy(color = color) } })
+                                StyleChip(text = label, selected = layer.color == color, onClick = {
+                                    if (layer.color != color) { pushUndo(); updateLayer { it.copy(color = color) } }
+                                })
                             }
                         }
                     }
@@ -1057,6 +1077,7 @@ fun DesignEditorScreen(
                     icon = R.drawable.ic_ui_lock,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
+                        pushUndo()
                         mosaicRects = mosaicRects + MosaicRect()
                         selectedMosaic = mosaicRects.lastIndex
                     },
@@ -1080,6 +1101,7 @@ fun DesignEditorScreen(
                             text = "删除",
                             icon = R.drawable.ic_ui_delete,
                             onClick = {
+                                pushUndo()
                                 mosaicRects = mosaicRects.filterIndexed { i, _ -> i != index }
                                 if (selectedMosaic == index) selectedMosaic = -1
                                 else if (selectedMosaic > index) selectedMosaic--
@@ -1092,10 +1114,10 @@ fun DesignEditorScreen(
                 val rect = mosaicRects[selectedMosaic]
                 Spacer(Modifier.height(8.dp))
                 WcPanel {
-                    StyleSliderRow(label = "横向位置", valueText = "%.2f".format(rect.x), value = rect.x, onValueChange = { v -> updateMosaic { it.copy(x = v) } }, valueRange = 0f..1f)
-                    StyleSliderRow(label = "纵向位置", valueText = "%.2f".format(rect.y), value = rect.y, onValueChange = { v -> updateMosaic { it.copy(y = v) } }, valueRange = 0f..1f)
-                    StyleSliderRow(label = "宽度", valueText = "%.2f".format(rect.w), value = rect.w, onValueChange = { v -> updateMosaic { it.copy(w = v) } }, valueRange = 0.05f..1f)
-                    StyleSliderRow(label = "高度", valueText = "%.2f".format(rect.h), value = rect.h, onValueChange = { v -> updateMosaic { it.copy(h = v) } }, valueRange = 0.03f..1f)
+                    EditorSlider(label = "横向位置", valueText = "%.2f".format(rect.x), value = rect.x, range = 0f..1f, onChange = { v -> updateMosaic { it.copy(x = v) } }, onBegin = { beginSlider() }, onFinish = { endSlider() })
+                    EditorSlider(label = "纵向位置", valueText = "%.2f".format(rect.y), value = rect.y, range = 0f..1f, onChange = { v -> updateMosaic { it.copy(y = v) } }, onBegin = { beginSlider() }, onFinish = { endSlider() })
+                    EditorSlider(label = "宽度", valueText = "%.2f".format(rect.w), value = rect.w, range = 0.05f..1f, onChange = { v -> updateMosaic { it.copy(w = v) } }, onBegin = { beginSlider() }, onFinish = { endSlider() })
+                    EditorSlider(label = "高度", valueText = "%.2f".format(rect.h), value = rect.h, range = 0.03f..1f, onChange = { v -> updateMosaic { it.copy(h = v) } }, onBegin = { beginSlider() }, onFinish = { endSlider() })
                 }
             }
 
