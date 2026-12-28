@@ -201,11 +201,14 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val next = if (bridge.readConfig().globalMode == "privacy") "normal" else "privacy"
+                    // Unreadable config: do not guess the current mode, or the toggle could pick
+                    // the wrong direction.
+                    val mode = bridge.readConfigOrNull() ?: return@runCatching null
+                    val next = if (mode.globalMode == "privacy") "normal" else "privacy"
                     coordinator.setGlobalMode(next)
                 }.getOrNull()
             }
-            Toast.makeText(this@MainActivity, result?.message ?: "操作失败", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this@MainActivity, result?.message ?: "读取配置失败，操作未执行", Toast.LENGTH_SHORT).show()
         }
     }
 }

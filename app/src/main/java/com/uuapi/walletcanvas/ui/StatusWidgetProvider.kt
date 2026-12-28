@@ -57,12 +57,16 @@ class StatusWidgetProvider : AppWidgetProvider() {
             try {
                 val bridge = BridgeStore(BridgeStore.RootFs())
                 val coordinator = ArtworkCoordinator(bridge, StateStore(context))
-                val next = if (bridge.readConfig().globalMode == "privacy") "normal" else "privacy"
-                coordinator.setGlobalMode(next)
-                val manager = AppWidgetManager.getInstance(context)
-                val ids = manager.getAppWidgetIds(ComponentName(context, StatusWidgetProvider::class.java))
-                val text = (if (next == "privacy") "隐私素卡已开启" else "隐私素卡已关闭")
-                ids.forEach { id -> updateWidget(context, manager, id, text) }
+                // Unreadable config: skip the tap instead of guessing the current mode.
+                val mode = bridge.readConfigOrNull()
+                if (mode != null) {
+                    val next = if (mode.globalMode == "privacy") "normal" else "privacy"
+                    coordinator.setGlobalMode(next)
+                    val manager = AppWidgetManager.getInstance(context)
+                    val ids = manager.getAppWidgetIds(ComponentName(context, StatusWidgetProvider::class.java))
+                    val text = (if (next == "privacy") "隐私素卡已开启" else "隐私素卡已关闭")
+                    ids.forEach { id -> updateWidget(context, manager, id, text) }
+                }
             } finally {
                 pending.finish()
             }

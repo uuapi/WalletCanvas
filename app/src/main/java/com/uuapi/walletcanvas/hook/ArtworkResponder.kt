@@ -70,14 +70,17 @@ class ArtworkResponder(private val bridge: BridgeStore) {
         // the same card; raw-key lookups stay supported for mappings written by older builds.
         val (key, rawKey) = keysFor(artUrl)
         val config = currentConfig()
-        // Manually configured sites only ever see card-art-shaped URLs. The experimental Glide /
-        // Coil auto hook sees every image in Wallet, so it only records plausible artwork URLs
-        // (or URLs the user already mapped) to keep seen.json free of icons and illustrations.
+        // Manually configured sites only ever see card-art URLs. The experimental image-loader
+        // auto hook sees every image in Wallet, so at auto/observe sites only already-mapped URLs
+        // or ones on the image CDN that hosts card art count as tracked: the same gate guards the
+        // seen record, the global modes and the scenario rules, so icons and illustrations loaded
+        // from other hosts are never replaced.
         val trustedSite = context != "auto" && context != "observe"
-        if (trustedSite || isTrackedUrl(config, artUrl, key, rawKey)) recordSeen(artUrl, key, context)
+        val tracked = trustedSite || isMapped(config, key, rawKey) || ArtworkKeys.isCardArtCdn(artUrl)
+        if (tracked) recordSeen(artUrl, key, context)
 
         // F2: global privacy / demo override beats every per-card mapping.
-        if (config.globalMode == "privacy" || config.globalMode == "demo") {
+        if (tracked && (config.globalMode == "privacy" || config.globalMode == "demo")) {
             return counted(bridge.artworkUri("__${config.globalMode}.png"), artUrl)
         }
 
@@ -93,8 +96,9 @@ class ArtworkResponder(private val bridge: BridgeStore) {
             }
         }
 
-        // F3: scenario rules — dark mode, scheduled window, daily rotation.
-        resolveRuleTheme(config)?.let { return counted(it, artUrl) }
+        // F3: scenario rules — dark mode, scheduled window, daily rotation (tracked URLs only,
+        // otherwise the auto hook would reskin every illustration while a rule is active).
+        if (tracked) resolveRuleTheme(config)?.let { return counted(it, artUrl) }
 
         if (matched != null) {
             // Hash with the key the mapping is stored under: mappings created by older builds used
@@ -118,10 +122,6 @@ class ArtworkResponder(private val bridge: BridgeStore) {
         val hash = ArtworkKeys.artworkHash(designId, spec.updatedAt, key, spec.accentFromCard)
         return counted(bridge.artworkFileUri(hash), artUrl)
     }
-
-    /** True when [url] looks like card artwork or already belongs to a mapped card. */
-    private fun isTrackedUrl(config: BridgeConfig, url: String, key: String, rawKey: String): Boolean =
-        ArtworkKeys.isLikelyArtworkUrl(url) || isMapped(config, key, rawKey)
 
     private fun isMapped(config: BridgeConfig, key: String, rawKey: String): Boolean =
         config.cards.containsKey(key) || config.cards.containsKey(rawKey)
@@ -254,7 +254,9 @@ class ArtworkResponder(private val bridge: BridgeStore) {
         val stamp = bridge.configStamp()
         val cached = cachedConfig
         if (cached != null && stamp != null && stamp == cachedStamp) return cached
-        val fresh = bridge.readConfig()
+        // A file that exists but cannot be read or parsed returns null: keep serving the last good
+        // snapshot and retry on the next call instead of caching the empty fallback.
+        val fresh = bridge.readConfigOrNull() ?: return cached ?: BridgeConfig()
         cachedConfig = fresh
         cachedStamp = stamp
         return fresh

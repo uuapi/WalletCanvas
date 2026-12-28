@@ -120,19 +120,55 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
 
     private fun path(name: String) = "$baseDir/$name"
 
-    /** A consistent UI read: config/status and optionally seen, fetched in one root round trip. */
-    data class UiSnapshot(val config: BridgeConfig, val status: StatusInfo, val seen: List<SeenEntry>?)
+    /** A consistent UI read: config/status and optionally seen, fetched in one root round trip.
+     *  The `*Healthy` flags are false when a file exists but could not be read or parsed; a
+     *  genuinely missing file is healthy and yields the defaults. */
+    data class UiSnapshot(
+        val config: BridgeConfig,
+        val status: StatusInfo,
+        val seen: List<SeenEntry>?,
+        val configHealthy: Boolean = true,
+        val statusHealthy: Boolean = true,
+        val seenHealthy: Boolean = true,
+    )
 
     fun readUiSnapshot(includeSeen: Boolean): UiSnapshot {
         val names = if (includeSeen) listOf("config.json", "status.json", "seen.json") else listOf("config.json", "status.json")
-        val texts = fs.readTexts(names.map { path(it) }) ?: names.map { fs.readText(path(it)) }
-        val config = texts.getOrNull(0)?.let { parseConfig(it) } ?: BridgeConfig()
-        val status = texts.getOrNull(1)?.let { parseStatus(it) } ?: StatusInfo()
-        val seen = if (includeSeen) texts.getOrNull(2)?.let { parseSeen(it) }.orEmpty() else null
-        return UiSnapshot(config, status, seen)
+        val paths = names.map { path(it) }
+        val texts = fs.readTexts(paths) ?: names.map { fs.readText(it) }
+        val rawConfig = texts.getOrNull(0)
+        val config = rawConfig?.let { parseConfig(it) }
+        val rawStatus = texts.getOrNull(1)
+        val status = rawStatus?.let { parseStatus(it) }
+        val rawSeen = if (includeSeen) texts.getOrNull(2) else null
+        // A missing file is normal on first run; a file that exists but came back unreadable or
+        // unparseable must not be mistaken for an empty one by the screens.
+        fun healthy(raw: String?, parsed: Boolean, i: Int): Boolean =
+            if (raw == null) !fs.exists(paths[i]) else parsed
+        return UiSnapshot(
+            config = config ?: BridgeConfig(),
+            status = status ?: StatusInfo(),
+            seen = if (includeSeen) rawSeen?.let { parseSeen(it) }.orEmpty() else null,
+            configHealthy = healthy(rawConfig, config != null, 0),
+            statusHealthy = healthy(rawStatus, status != null, 1),
+            seenHealthy = if (includeSeen) rawSeen != null || !fs.exists(paths[2]) else true,
+        )
     }
 
-    fun readConfig(): BridgeConfig = fs.readText(path("config.json"))?.let { parseConfig(it) } ?: BridgeConfig()
+    fun readConfig(): BridgeConfig = readConfigOrNull() ?: BridgeConfig()
+
+    /**
+     * Like [readConfig], but returns null when the config file exists yet could not be read or
+     * parsed. The defaults come back only when the file is genuinely absent (first run), so
+     * read-modify-write callers never replace the user's designs and mappings with an empty
+     * config after a transient root/read failure or a corrupted file.
+     */
+    fun readConfigOrNull(): BridgeConfig? {
+        val p = path("config.json")
+        val raw = fs.readText(p)
+        if (raw != null) return parseConfig(raw)
+        return if (fs.exists(p)) null else BridgeConfig()
+    }
 
     fun writeConfig(config: BridgeConfig): Boolean =
         fs.writeText(path("config.json"), configToJson(config).toString(2))

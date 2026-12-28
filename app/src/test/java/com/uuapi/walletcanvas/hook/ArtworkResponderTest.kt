@@ -206,6 +206,46 @@ class ArtworkResponderTest {
         assertNull(responder.resolve(url, "list"))
     }
 
+    @Test fun auto_site_rules_and_global_modes_only_touch_mapped_or_card_cdn_urls() {
+        val iconUrl = "https://example.com/brand/banner"
+        val pngIconUrl = "https://example.com/icon.png"
+        val mappedUrl = "https://example.com/brand/card-banner"
+        val cdnUrl = "https://lh3.googleusercontent.com/card-auto"
+        val rule = SkinRule(trigger = "daily_rotate", theme = "", enabled = true, themes = listOf("night"))
+        val base = BridgeConfig(
+            cards = mapOf(keyOf(mappedUrl) to card(list = "d")),
+            designs = mapOf(
+                "d" to design("d", 1),
+                "night" to design("night", 2),
+                "builtin_gradient" to design("builtin_gradient", 3),
+            ),
+            rules = listOf(rule),
+            autoSkinNewCards = true,
+        )
+        bridge.writeConfig(base)
+        listOf(hashFor("d", 1), hashFor("night", 2), hashFor("builtin_gradient", 3)).forEach { putArtwork(it) }
+        putSpecial("__privacy.png")
+        putSpecial("__demo.png")
+        val responder = ArtworkResponder(bridge)
+
+        // Tracked URLs (card CDN, or already mapped) are reskinned by the rule at an auto site.
+        assertEquals(fileUri(hashFor("night", 2)), responder.resolve(cdnUrl, "auto"))
+        assertEquals(fileUri(hashFor("night", 2)), responder.resolve(mappedUrl, "auto"))
+        // Other images the image loader sees are left alone even while the rule is active.
+        assertNull(responder.resolve(iconUrl, "auto"))
+        // A .png on a non-CDN host only looks like artwork by extension: icons match that, so the
+        // auto site must not replace it with a rule, a global mode, or the auto-skin fallback.
+        assertNull(responder.resolve(pngIconUrl, "auto"))
+
+        bridge.writeConfig(base.copy(globalMode = "privacy"))
+        assertEquals(specialUri("__privacy.png"), responder.resolve(cdnUrl, "auto"))
+        assertNull(responder.resolve(iconUrl, "auto"))
+        assertNull(responder.resolve(pngIconUrl, "auto"))
+        // User-configured sites keep acting on every URL they are handed.
+        assertEquals(specialUri("__privacy.png"), responder.resolve(iconUrl, "list"))
+        assertEquals(specialUri("__privacy.png"), responder.resolve(pngIconUrl, "list"))
+    }
+
     @Test fun rotation_follows_epoch_day_and_falls_back_to_the_slot_when_the_design_is_missing() {
         val url = "https://lh3.googleusercontent.com/rotate"
         val key = keyOf(url)

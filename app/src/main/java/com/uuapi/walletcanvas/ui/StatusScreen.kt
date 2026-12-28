@@ -75,6 +75,7 @@ import java.util.Locale
 private data class StatusSnapshot(
     val status: StatusInfo,
     val config: BridgeConfig,
+    val configOk: Boolean,
     val rootOk: Boolean,
     val seenCount: Int,
     val seenRecords: Int,
@@ -105,11 +106,12 @@ private fun loadStatusSnapshot(
     }
     val updateWarning = !walletVersionName.isNullOrBlank() &&
         previous != null && previous != walletVersionName && status.hookSites == 0
-    stateStore.addHitSample(status.resolveCount, status.hitCount)
+    // Only chart samples from a readable status; a failed read would show up as a fake drop to 0.
+    if (snapshot.statusHealthy) stateStore.addHitSample(status.resolveCount, status.hitCount)
     return StatusSnapshot(
         // seen.json holds one line per observation; the user-facing count is distinct cards.
-        status, config, rootOk, seen.distinctBy { it.sha256 }.size, seen.size, walletVersionName, previous, updateWarning,
-        stateStore.hitSamples(),
+        status, config, snapshot.configHealthy, rootOk, seen.distinctBy { it.sha256 }.size, seen.size,
+        walletVersionName, previous, updateWarning, stateStore.hitSamples(),
     )
 }
 
@@ -203,6 +205,20 @@ fun LazyListScope.StatusScreen(
             }
         }
         Spacer(Modifier.height(12.dp))
+
+        if (!snap.configOk) {
+            GroupCard(Modifier.padding(horizontal = 16.dp)) {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(14.dp)) {
+                    ApkUiKitText("读取卡面配置失败", role = ApkUiTextRole.ActionLabel)
+                    Spacer(Modifier.height(2.dp))
+                    ApkUiKitText(
+                        "下面显示的卡片与设计数量可能不完整；已有配置没有被改动，请检查 root 权限后刷新重试",
+                        role = ApkUiTextRole.Note,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             WcMetricTile(

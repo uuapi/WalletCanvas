@@ -87,7 +87,19 @@ object ArtworkKeys {
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
         val base = lower.substringBefore('?').substringBefore('#')
         if (IMAGE_EXTENSIONS.any { base.endsWith(it) }) return true
-        val host = base.substringAfter("://").substringBefore('/').substringBefore(':')
+        return isCardArtCdn(url)
+    }
+
+    /**
+     * True when [url] is served from Google's image CDN, where Wallet hosts card artwork. URLs on
+     * other hosts only look like artwork by file extension, which icons also do, so image-loader
+     * auto sites use this stricter check before replacing something.
+     */
+    fun isCardArtCdn(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        val host = lower.substringBefore('?').substringBefore('#')
+            .substringAfter("://").substringBefore('/').substringBefore(':')
         return IMAGE_HOSTS.any { host == it || host.endsWith(".$it") }
     }
 

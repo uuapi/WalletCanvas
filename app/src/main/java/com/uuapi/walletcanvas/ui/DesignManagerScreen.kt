@@ -82,6 +82,7 @@ fun DesignManagerScreen(
         if (uri != null) {
             runAction {
                 val json = coordinator.exportDesignPack()
+                if (json.isEmpty()) return@runAction ApplyResult(false, "读取配置失败，未导出任何内容")
                 val ok = runCatching {
                     context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
                     true

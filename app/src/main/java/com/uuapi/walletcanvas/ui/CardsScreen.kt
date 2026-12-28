@@ -68,8 +68,11 @@ import kotlinx.coroutines.withContext
 
 internal data class CardsSnapshot(val seen: List<SeenEntry>, val config: BridgeConfig)
 
-private fun loadCardsSnapshot(bridge: BridgeStore): CardsSnapshot {
+/** Null when the config file exists but could not be read or parsed: the caller keeps its old
+ *  data instead of showing an empty library. */
+private fun loadCardsSnapshot(bridge: BridgeStore): CardsSnapshot? {
     val snapshot = bridge.readUiSnapshot(includeSeen = true)
+    if (!snapshot.configHealthy) return null
     return CardsSnapshot(snapshot.seen.orEmpty().dedupByKey(), snapshot.config)
 }
 
@@ -86,6 +89,7 @@ internal class CardsUi internal constructor(
     private val scope: CoroutineScope,
 ) {
     var snapshot by mutableStateOf<CardsSnapshot?>(null)
+    var loadFailed by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var selectedCard by mutableStateOf<SeenEntry?>(null)
     var editorCard by mutableStateOf<SeenEntry?>(null)
@@ -145,7 +149,16 @@ internal fun rememberCardsUi(
         CardsUi(coordinator, stateStore, toast, onRefresh, scope)
     }
     LaunchedEffect(active, revision) {
-        if (active) ui.snapshot = withContext(Dispatchers.IO) { loadCardsSnapshot(bridge) }
+        if (active) {
+            val loaded = withContext(Dispatchers.IO) { loadCardsSnapshot(bridge) }
+            if (loaded != null) {
+                ui.snapshot = loaded
+                ui.loadFailed = false
+            } else {
+                // Keep the previous list if there is one; only surface the failure on a cold load.
+                ui.loadFailed = true
+            }
+        }
     }
     return ui
 }
@@ -234,17 +247,22 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
             val c = snap.config.cards[entry.sha256]
             c?.enabled == true && (c.listDesignId != null || c.tapDesignId != null)
         } ?: 0
-        WcPageTitle("卡片", "从 Google Wallet 识别到 $seenCount 张卡面")
+        val loadFailed = snap == null && ui.loadFailed
+        WcPageTitle("卡片", if (loadFailed) "读取卡片列表失败" else "从 Google Wallet 识别到 $seenCount 张卡面")
         Spacer(Modifier.height(12.dp))
         WcHero(
-            eyebrow = if (snap?.config?.globalMode == "privacy") "隐私素卡模式开启" else "卡面库",
-            headline = if (seenCount == 0) "还没有识别到卡片" else "已换肤 $mappedCount / $seenCount 张",
-            message = if (seenCount == 0) {
-                "打开一次 Google Wallet 浏览卡片，模块会自动识别卡面"
-            } else {
-                "其余 ${seenCount - mappedCount} 张保持原卡面；点开任意卡片即可套用模板或自定义设计"
+            eyebrow = if (loadFailed) "读取失败" else if (snap?.config?.globalMode == "privacy") "隐私素卡模式开启" else "卡面库",
+            headline = when {
+                loadFailed -> "暂时读不到卡片列表"
+                seenCount == 0 -> "还没有识别到卡片"
+                else -> "已换肤 $mappedCount / $seenCount 张"
             },
-            level = if (mappedCount > 0) StatusLevel.OK else StatusLevel.INFO,
+            message = when {
+                loadFailed -> "请检查 root 权限后重试；已有的卡面映射不会丢失"
+                seenCount == 0 -> "打开一次 Google Wallet 浏览卡片，模块会自动识别卡面"
+                else -> "其余 ${seenCount - mappedCount} 张保持原卡面；点开任意卡片即可套用模板或自定义设计"
+            },
+            level = if (mappedCount > 0 && !loadFailed) StatusLevel.OK else StatusLevel.INFO,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
         Spacer(Modifier.height(12.dp))
@@ -384,7 +402,20 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
         item(key = "cards-loading") {
             GroupCard {
                 GroupBlockColumn(Modifier.fillMaxWidth().padding(18.dp)) {
-                    ApkUiKitText("正在读取卡面列表…", role = ApkUiTextRole.Note)
+                    if (ui.loadFailed) {
+                        ApkUiKitText("读取卡片列表失败", role = ApkUiTextRole.ActionLabel)
+                        Spacer(Modifier.height(4.dp))
+                        ApkUiKitText("请检查 root 权限后重试；已有的卡面映射不会丢失", role = ApkUiTextRole.Note)
+                        Spacer(Modifier.height(10.dp))
+                        StyleButton(
+                            text = "重新读取",
+                            icon = R.drawable.ic_ui_refresh,
+                            onClick = { ui.refresh() },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        ApkUiKitText("正在读取卡面列表…", role = ApkUiTextRole.Note)
+                    }
                 }
             }
         }

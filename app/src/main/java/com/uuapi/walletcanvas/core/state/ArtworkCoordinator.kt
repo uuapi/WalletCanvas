@@ -20,8 +20,12 @@ class ArtworkCoordinator(
     private val bridge: BridgeStore,
     private val state: StateStore,
 ) {
+    /** Returned when the shared config exists but cannot be read or parsed: a read-modify-write
+     *  on top of the empty fallback would silently wipe designs, mappings, rules and hook sites. */
+    private val configUnreadable = ApplyResult(false, "读取配置失败，未做任何修改，请检查 root 权限后重试")
+
     fun saveDesign(spec: DesignSpec): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val next = config.copy(designs = config.designs + (spec.id to spec))
         val ok = bridge.writeConfig(next)
         if (ok) state.addEvent(TimelineKind.STATUS, "已保存设计「${spec.name}」")
@@ -35,7 +39,8 @@ class ArtworkCoordinator(
      */
     fun ensureBuiltinTemplate(templateId: String): String = synchronized(lock) {
         val id = "builtin_$templateId"
-        val config = bridge.readConfig()
+        // Unreadable config: skip creating the design now; a following apply() reports the failure.
+        val config = bridge.readConfigOrNull() ?: return id
         if (config.designs.containsKey(id)) return id
         val spec = DesignSpec(
             id = id,
@@ -55,7 +60,7 @@ class ArtworkCoordinator(
     }
 
     fun apply(cardKey: String, designId: String, slot: String = "list"): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val spec = config.designs[designId] ?: return ApplyResult(false, "找不到设计 $designId")
         // Deterministic from DesignSpec (and card key when the accent varies per card) so the
         // hook process computes the identical hash without reading the bitmap.
@@ -91,7 +96,7 @@ class ArtworkCoordinator(
 
     /** Reverts the card to the previous slot mapping recorded in [CardDesign.history]. */
     fun rollback(cardKey: String): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val card = config.cards[cardKey] ?: return ApplyResult(false, "该卡片没有可回退的历史")
         val last = card.history.lastOrNull() ?: return ApplyResult(false, "该卡片没有可回退的历史")
         val (listId, tapId) = decodeSlots(last)
@@ -112,7 +117,7 @@ class ArtworkCoordinator(
 
     /** Sets a free-form label on a card mapping (used for search and grouping). */
     fun setCardTag(cardKey: String, tag: String): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val card = config.cards[cardKey] ?: return ApplyResult(false, "该卡片尚未套用设计")
         val next = config.copy(cards = config.cards + (cardKey to card.copy(tag = tag.trim().take(16))))
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入标签失败，请检查 root 权限")
@@ -121,7 +126,7 @@ class ArtworkCoordinator(
 
     /** Per-card privacy: hides only this card behind the privacy artwork. */
     fun setCardHidden(cardKey: String, hidden: Boolean): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val card = config.cards[cardKey]
             ?: return ApplyResult(false, "请先为该卡片套用一次设计")
         val next = config.copy(cards = config.cards + (cardKey to card.copy(hidden = hidden)))
@@ -134,7 +139,7 @@ class ArtworkCoordinator(
 
     /** Configures per-card daily rotation among the given built-in template ids (empty = off). */
     fun setCardRotation(cardKey: String, templateIds: List<String>): ApplyResult = synchronized(lock) {
-        var config = bridge.readConfig()
+        var config = bridge.readConfigOrNull() ?: return configUnreadable
         val card = config.cards[cardKey]
             ?: return ApplyResult(false, "请先为该卡片套用一次设计")
         val ids = mutableListOf<String>()
@@ -157,7 +162,7 @@ class ArtworkCoordinator(
 
     /** Enables the `charging` rule: while charging, cards use the built-in prism design. */
     fun setChargingRule(enabled: Boolean): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val ensured = ensureBuiltinDesign(config, CHARGING_THEME_ID, "Prism", "prism")
         val rules = ensured.second.rules.filterNot { it.trigger == "charging" } +
             SkinRule(trigger = "charging", theme = CHARGING_THEME_ID, enabled = enabled)
@@ -171,7 +176,7 @@ class ArtworkCoordinator(
 
     /** Enables the `low_battery` rule: below 20% battery, cards use the built-in carbon design. */
     fun setLowBatteryRule(enabled: Boolean): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val ensured = ensureBuiltinDesign(config, DARK_THEME_ID, "Carbon", "carbon")
         val rules = ensured.second.rules.filterNot { it.trigger == "low_battery" } +
             SkinRule(trigger = "low_battery", theme = DARK_THEME_ID, enabled = enabled)
@@ -185,7 +190,7 @@ class ArtworkCoordinator(
 
     /** Renames a saved design. */
     fun renameDesign(designId: String, newName: String): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val spec = config.designs[designId] ?: return ApplyResult(false, "找不到设计")
         val trimmed = newName.trim().take(24)
         if (trimmed.isEmpty()) return ApplyResult(false, "名称不能为空")
@@ -196,7 +201,7 @@ class ArtworkCoordinator(
 
     /** Deletes a design and strips it from every card mapping. */
     fun deleteDesign(designId: String): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         if (!config.designs.containsKey(designId)) return ApplyResult(false, "找不到设计")
         val updatedCards = config.cards.mapValues { (_, card) ->
             card.copy(
@@ -219,9 +224,9 @@ class ArtworkCoordinator(
         ApplyResult(true, "已删除设计并解除对应卡面的套用")
     }
 
-    /** Serialises selected (or all) designs as a portable design pack JSON. */
+    /** Serialises selected (or all) designs as a portable design pack; empty when config is unreadable. */
     fun exportDesignPack(designIds: List<String>? = null): String {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return ""
         val specs = if (designIds == null) config.designs.values.toList()
         else designIds.mapNotNull { config.designs[it] }
         val array = org.json.JSONArray()
@@ -241,7 +246,7 @@ class ArtworkCoordinator(
             (0 until arr.length()).map { BridgeStore.designFromJson(arr.getJSONObject(it)) }
         }.getOrNull() ?: return ApplyResult(false, "不是有效的设计包文件")
         if (parsed.isEmpty()) return ApplyResult(false, "设计包里没有设计")
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val designs = config.designs.toMutableMap()
         var added = 0
         parsed.forEach { spec ->
@@ -277,7 +282,7 @@ class ArtworkCoordinator(
     }
 
     fun restore(cardKey: String): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val next = config.copy(cards = config.cards - cardKey)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入卡面配置失败")
         healLocked(next)
@@ -292,7 +297,7 @@ class ArtworkCoordinator(
      * Saved designs are kept so they can be re-applied later.
      */
     fun restoreAll(): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val next = config.copy(
             cards = emptyMap(),
             rules = emptyList(),
@@ -309,7 +314,7 @@ class ArtworkCoordinator(
     }
 
     fun setGlobalMode(mode: String): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val next = config.copy(globalMode = mode)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入失败")
         // Publishes the special artwork for privacy/demo and prunes the one no longer used.
@@ -327,7 +332,7 @@ class ArtworkCoordinator(
 
     /** Toggles the experimental Glide/Coil auto-detection hook; takes effect after Wallet restarts. */
     fun setAutoImageLoaderHook(enabled: Boolean): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         if (!bridge.writeConfig(config.copy(autoImageLoaderHook = enabled))) {
             return ApplyResult(false, "写入配置失败，请检查 root 权限")
         }
@@ -344,7 +349,7 @@ class ArtworkCoordinator(
      * an explicit mapping. Ensures the built-in design and its artwork exist.
      */
     fun setAutoSkinNewCards(enabled: Boolean): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         // The hook's fallback resolves exactly BUILTIN_FALLBACK_ID, so make sure that design (not
         // just any `builtin_*` design) exists before enabling.
         val ensured = ensureBuiltinDesign(config, BUILTIN_FALLBACK_ID, "Violet", "gradient")
@@ -367,7 +372,7 @@ class ArtworkCoordinator(
      * built-in carbon design for every card. Ensures the theme design and artwork exist.
      */
     fun setDarkModeRule(enabled: Boolean): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         var designs = config.designs
         if (enabled && !designs.containsKey(DARK_THEME_ID)) {
             designs = designs + (DARK_THEME_ID to DesignSpec(
@@ -397,7 +402,7 @@ class ArtworkCoordinator(
      * exists on disk, and republishes the missing ones from their DesignSpec.
      */
     fun selfHeal(): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val (checked, fixed) = healLocked(config)
         state.addEvent(TimelineKind.STATUS, "自愈巡检", "检查 $checked 项，修复 $fixed 项")
         ApplyResult(true, "巡检完成：检查 $checked 项，修复 $fixed 项")
@@ -475,7 +480,7 @@ class ArtworkCoordinator(
 
     /** Replaces the whole bridge config (used by file-level backup import) and restarts Wallet. */
     fun importConfig(imported: BridgeConfig): ApplyResult = synchronized(lock) {
-        val current = bridge.readConfig()
+        val current = bridge.readConfigOrNull() ?: return configUnreadable
         val next = imported.copy(version = current.version)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
         // Artwork files are not part of the backup: republish whatever the imported config needs,
@@ -500,7 +505,7 @@ class ArtworkCoordinator(
      * "schedule_weekend"), so both a daily and a weekend rule can coexist.
      */
     fun setScheduleRule(enabled: Boolean, weekendOnly: Boolean = false): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val trigger = if (weekendOnly) "schedule_weekend" else "schedule"
         val theme = ensureBuiltinDesign(config, DARK_THEME_ID, "Carbon", "carbon")
         val nextConfig = theme.second
@@ -526,7 +531,7 @@ class ArtworkCoordinator(
      * Enables the `daily_rotate` rule: rotates through the six classic built-in designs by epoch day.
      */
     fun setDailyRotateRule(enabled: Boolean): ApplyResult = synchronized(lock) {
-        var config = bridge.readConfig()
+        var config = bridge.readConfigOrNull() ?: return configUnreadable
         val themes = mutableListOf<String>()
         DesignCatalog.ids.forEach { templateId ->
             val id = "builtin_$templateId"
@@ -567,7 +572,7 @@ class ArtworkCoordinator(
 
     /** Changes the privacy card fill colour and regenerates artworks/__privacy.png. */
     fun setPrivacyColor(color: Int): ApplyResult = synchronized(lock) {
-        val config = bridge.readConfig()
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
         val next = config.copy(privacyColor = color)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
         writeSpecialArtwork("privacy", color)

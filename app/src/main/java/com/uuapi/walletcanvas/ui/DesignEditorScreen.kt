@@ -92,6 +92,7 @@ import com.uuapi.walletcanvas.core.model.MosaicRect
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.StateStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -167,6 +168,8 @@ fun DesignEditorScreen(
     var accent by remember { mutableStateOf(false) }
     var preserveOriginal by remember { mutableStateOf(false) }
     var originalPath by remember { mutableStateOf<String?>(null) }
+    // Bumped on every toggle so a download that finishes after another toggle is ignored.
+    var originalToken by remember { mutableIntStateOf(0) }
     var tintEnabled by remember { mutableStateOf(false) }
     var tintColor by remember { mutableIntStateOf(0) }
     var layers by remember { mutableStateOf(listOf<LayerSpec>()) }
@@ -342,6 +345,7 @@ fun DesignEditorScreen(
         mosaicRects = mosaicRects.mapIndexed { index, rect -> if (index == selectedMosaic) transform(rect) else rect }
     }
 
+    /** Replaces the whole editor state with [parsed]; nothing from the previous design carries over. */
     fun applyRecipe(parsed: DesignSpec) {
         templateId = parsed.templateId
         photoPath = null
@@ -350,16 +354,26 @@ fun DesignEditorScreen(
         showName = parsed.showCardName
         cardName = parsed.cardName
         accent = parsed.accentFromCard
+        preserveOriginal = false
+        originalPath = null
+        pickingBadge = false
+        tintColor = parsed.tintColor
+        tintEnabled = false
         layers = parsed.layers
         selectedLayer = -1
+        gradientStart = parsed.gradientStart
+        gradientEnd = parsed.gradientEnd
+        gradientAngle = parsed.gradientAngle
+        showOriginal = false
         mosaicRects = parsed.mosaicRects
         selectedMosaic = -1
-        gradientStart = if (parsed.gradientStart != 0) parsed.gradientStart else gradientStart
-        gradientEnd = if (parsed.gradientEnd != 0) parsed.gradientEnd else gradientEnd
-        gradientAngle = parsed.gradientAngle
+        photoRotation = parsed.photoRotation
+        photoFlip = parsed.photoFlip
         shine = parsed.shine
         borderColor = parsed.borderColor
-        borderWidth = if (parsed.borderWidth > 0f) parsed.borderWidth else borderWidth
+        borderWidth = parsed.borderWidth
+        badgeTopFraction = parsed.badgeTopFraction
+        badgeRegion = parsed.badgeRegion
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -426,6 +440,9 @@ fun DesignEditorScreen(
         gradientStart, gradientEnd, gradientAngle, showOriginal, mosaicRects,
         photoRotation, photoFlip, shine, borderColor, borderWidth, badgeTopFraction, badgeRegion,
     ) {
+        // A colour-wheel drag or slider sweep changes state many times in quick succession; the
+        // short pause cancels the previous pass so only the latest frame gets composited.
+        if (pendingUndo != null) delay(120)
         if (showOriginal && originalPath != null) {
             val original = withContext(Dispatchers.IO) {
                 runCatching { BitmapFactory.decodeFile(originalPath) }.getOrNull()
@@ -612,11 +629,29 @@ fun DesignEditorScreen(
                 WcPanel {
                     ApkUiKitText("起始色", role = ApkUiTextRole.Note)
                     Spacer(Modifier.height(4.dp))
-                    StyleColorPicker(color = Color(gradientStart), onColorChange = { gradientStart = it.toArgb() })
+                    StyleColorPicker(
+                        color = Color(gradientStart),
+                        onColorChange = { picked ->
+                            val argb = picked.toArgb()
+                            if (argb != gradientStart) {
+                                beginSlider()
+                                gradientStart = argb
+                            }
+                        },
+                    )
                     Spacer(Modifier.height(8.dp))
                     ApkUiKitText("结束色", role = ApkUiTextRole.Note)
                     Spacer(Modifier.height(4.dp))
-                    StyleColorPicker(color = Color(gradientEnd), onColorChange = { gradientEnd = it.toArgb() })
+                    StyleColorPicker(
+                        color = Color(gradientEnd),
+                        onColorChange = { picked ->
+                            val argb = picked.toArgb()
+                            if (argb != gradientEnd) {
+                                beginSlider()
+                                gradientEnd = argb
+                            }
+                        },
+                    )
                     Spacer(Modifier.height(8.dp))
                     EditorSlider(
                         label = "渐变角度",
@@ -715,7 +750,13 @@ fun DesignEditorScreen(
                     Spacer(Modifier.height(6.dp))
                     StyleTextField(
                         value = cardName,
-                        onValueChange = { cardName = it.take(24) },
+                        onValueChange = { next ->
+                            val value = next.take(24)
+                            if (value != cardName) {
+                                beginSlider()
+                                cardName = value
+                            }
+                        },
                         label = "卡名文字",
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -730,10 +771,19 @@ fun DesignEditorScreen(
                     summary = "下载原卡面，保留徽标区域（可按比例或手动框选）并作为圆角遮罩",
                     checked = preserveOriginal,
                     onChange = { enabled ->
+                        originalToken++
                         if (!enabled) {
+                            if (preserveOriginal) pushUndo()
                             preserveOriginal = false
                             pickingBadge = false
+                        } else if (originalPath != null && isDecodableImage(originalPath!!)) {
+                            // Already fetched in this session: reuse it instead of downloading again.
+                            pushUndo()
+                            preserveOriginal = true
                         } else {
+                            val token = originalToken
+                            // The snapshot before the optimistic switch, committed once the file is in.
+                            val before = snapshot()
                             preserveOriginal = true
                             scope.launch {
                                 val path = withContext(Dispatchers.IO) {
@@ -741,7 +791,13 @@ fun DesignEditorScreen(
                                     val dest = File(dir, "$cardKey.img")
                                     if (downloadToFile(artUrl, dest)) dest.absolutePath else null
                                 }
+                                // Another toggle happened while downloading: its state wins.
+                                if (token != originalToken) return@launch
                                 if (path != null) {
+                                    pendingUndo?.let { undoStack = (undoStack + it).takeLast(20) }
+                                    pendingUndo = null
+                                    undoStack = (undoStack + before).takeLast(20)
+                                    redoStack = emptyList()
                                     originalPath = path
                                     toast.success("已下载原卡面")
                                 } else {
@@ -1629,20 +1685,54 @@ private fun readClipboard(context: Context): String {
     return clip.getItemAt(0).coerceToText(context).toString()
 }
 
+/**
+ * Downloads [url] into [dest] through a sibling temp file and only renames it into place once the
+ * whole body arrived, so an interrupted transfer never leaves a half-written original behind.
+ */
 private fun downloadToFile(url: String, dest: File): Boolean = runCatching {
+    val tmp = File(dest.parentFile, dest.name + ".tmp")
     val conn = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 8000
         readTimeout = 12000
         instanceFollowRedirects = true
     }
-    conn.inputStream.use { input -> dest.outputStream().use { input.copyTo(it) } }
+    val copied = runCatching {
+        conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+    }.isSuccess
     conn.disconnect()
-    dest.length() > 0
+    if (!copied || tmp.length() <= 0L) {
+        tmp.delete()
+        return@runCatching false
+    }
+    if (tmp.renameTo(dest)) return@runCatching true
+    // Rename over an existing file can fail on some storage backends: replace it explicitly.
+    dest.delete()
+    if (tmp.renameTo(dest)) return@runCatching true
+    tmp.delete()
+    false
+}.getOrDefault(false)
+
+/** True when [path] is a file the bitmap decoder recognises (used to reuse an earlier download). */
+private fun isDecodableImage(path: String): Boolean = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    bounds.outWidth > 0 && bounds.outHeight > 0
 }.getOrDefault(false)
 
 /** Averages mid-tone pixels of a downscaled copy; returns opaque ARGB or 0 when undecidable. */
 private fun decodeDominantColor(path: String): Int {
-    val bitmap = runCatching { BitmapFactory.decodeFile(path) }.getOrNull() ?: return 0
+    // Read the dimensions first and subsample while both sides stay at or above 48px: a full
+    // camera photo would otherwise be decoded at sensor resolution just to be shrunk to 24px.
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    runCatching { BitmapFactory.decodeFile(path, bounds) }
+    var sample = 1
+    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+        while (bounds.outWidth / (sample * 2) >= 48 && bounds.outHeight / (sample * 2) >= 48) {
+            sample *= 2
+        }
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    val bitmap = runCatching { BitmapFactory.decodeFile(path, options) }.getOrNull() ?: return 0
     val small = runCatching { bitmap.scale(24, 24) }.getOrNull() ?: bitmap
     var r = 0L; var g = 0L; var b = 0L; var n = 0L
     val pixels = IntArray(small.width * small.height)

@@ -36,9 +36,13 @@ class PrivacyTileService : TileService() {
             runCatching {
                 val bridge = BridgeStore(BridgeStore.RootFs())
                 val coordinator = ArtworkCoordinator(bridge, StateStore(applicationContext))
-                val next = if (bridge.readConfig().globalMode == "privacy") "normal" else "privacy"
-                val result = coordinator.setGlobalMode(next)
-                if (result.ok) render(next == "privacy")
+                // Unreadable config: skip the tap instead of guessing the current mode.
+                val mode = bridge.readConfigOrNull()
+                if (mode != null) {
+                    val next = if (mode.globalMode == "privacy") "normal" else "privacy"
+                    val result = coordinator.setGlobalMode(next)
+                    if (result.ok) render(next == "privacy")
+                }
             }
         }
     }

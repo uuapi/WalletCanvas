@@ -183,6 +183,43 @@ class BridgeStoreTest {
         assertTrue(failing.singleReads > 0)
     }
 
+    @Test fun unreadable_config_reads_as_null_while_a_missing_one_reads_as_defaults() {
+        assertEquals(BridgeConfig(), bridge.readConfigOrNull())
+        File(dir, "config.json").writeText("{ broken")
+        assertNull(bridge.readConfigOrNull())
+        assertEquals(BridgeConfig(), bridge.readConfig())
+    }
+
+    @Test fun read_failure_on_an_existing_config_does_not_look_like_first_run() {
+        bridge.writeConfig(sampleConfig())
+        val local = BridgeStore.LocalFs()
+        val failing = object : BridgeStore.Fs by local {
+            override fun readText(path: String): String? =
+                if (path.endsWith("config.json")) null else local.readText(path)
+            // Class delegation would route the batch call to the real backend, bypassing the fault.
+            override fun readTexts(paths: List<String>): List<String?>? = paths.map { readText(it) }
+        }
+        val broken = BridgeStore(failing, dir.absolutePath)
+        assertNull(broken.readConfigOrNull())
+        assertFalse(broken.readUiSnapshot(includeSeen = false).configHealthy)
+    }
+
+    @Test fun ui_snapshot_flags_files_that_exist_but_cannot_be_parsed() {
+        File(dir, "config.json").writeText("{ broken")
+        File(dir, "status.json").writeText("{ broken")
+        val snapshot = bridge.readUiSnapshot(includeSeen = true)
+        assertFalse(snapshot.configHealthy)
+        assertFalse(snapshot.statusHealthy)
+        assertTrue(snapshot.seenHealthy)
+        assertEquals(BridgeConfig(), snapshot.config)
+        assertEquals(StatusInfo(), snapshot.status)
+
+        val fresh = BridgeStore(BridgeStore.LocalFs(), tmp.newFolder("fresh").absolutePath).readUiSnapshot(includeSeen = true)
+        assertTrue(fresh.configHealthy)
+        assertTrue(fresh.statusHealthy)
+        assertTrue(fresh.seenHealthy)
+    }
+
     @Test fun compact_seen_rewrites_to_the_newest_entries_once_over_twice_keep() {
         for (i in 1..25) bridge.appendSeen(SeenEntry("https://example.com/$i.png", "sha-$i", "observe", i.toLong()))
         bridge.compactSeen(keep = 10)
