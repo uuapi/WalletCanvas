@@ -95,6 +95,7 @@ internal class CardsUi internal constructor(
     var query by mutableStateOf("")
     var filter by mutableStateOf("all")
     var selectedTag by mutableStateOf<String?>(null)
+    var kindFilter by mutableStateOf<CardKind?>(null)
     var showBatch by mutableStateOf(false)
     var batchSlot by mutableStateOf("list")
     var tagDraft by mutableStateOf("")
@@ -149,7 +150,13 @@ internal fun rememberCardsUi(
     return ui
 }
 
-private fun filterCards(snap: CardsSnapshot, query: String, filter: String, selectedTag: String?): List<SeenEntry> {
+private fun filterCards(
+    snap: CardsSnapshot,
+    query: String,
+    filter: String,
+    selectedTag: String?,
+    kindFilter: CardKind? = null,
+): List<SeenEntry> {
     val q = query.trim().lowercase()
     return snap.seen.filter { entry ->
         val card = snap.config.cards[entry.sha256]
@@ -159,6 +166,7 @@ private fun filterCards(snap: CardsSnapshot, query: String, filter: String, sele
             "raw" -> !mapped
             else -> true
         }
+        val matchesKind = kindFilter == null || ArtworkKeys.kindOf(entry.url) == kindFilter
         val matchesTag = selectedTag == null || card?.tag == selectedTag
         val matchesQuery = q.isEmpty() ||
             entry.label.lowercase().contains(q) ||
@@ -166,7 +174,7 @@ private fun filterCards(snap: CardsSnapshot, query: String, filter: String, sele
             entry.context.lowercase().contains(q) ||
             entry.url.lowercase().contains(q) ||
             card?.tag?.lowercase()?.contains(q) == true
-        matchesFilter && matchesTag && matchesQuery
+        matchesFilter && matchesKind && matchesTag && matchesQuery
     }
 }
 
@@ -293,6 +301,23 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             Spacer(Modifier.height(8.dp))
+            val presentKinds = snap.seen.map { ArtworkKeys.kindOf(it.url) }.distinct()
+            // Only worth a row when the list actually mixes kinds of cards.
+            if (presentKinds.size > 1) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                ) {
+                    (listOf<CardKind?>(null) + CardKind.entries.filter { it in presentKinds }).forEach { kind ->
+                        StyleChip(
+                            text = if (kind == null) "全部类型" else kindLabel(kind),
+                            selected = ui.kindFilter == kind,
+                            onClick = { ui.kindFilter = kind },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             val allTags = snap.seen
                 .mapNotNull { e -> snap.config.cards[e.sha256]?.tag?.takeIf { it.isNotBlank() } }
                 .distinct()
@@ -311,13 +336,13 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            if (filterCards(snap, ui.query, ui.filter, ui.selectedTag).isEmpty()) {
+            if (filterCards(snap, ui.query, ui.filter, ui.selectedTag, ui.kindFilter).isEmpty()) {
                 GroupCard(Modifier.padding(top = 4.dp)) {
                     GroupBlockColumn(Modifier.fillMaxWidth().padding(18.dp)) {
                         ApkUiKitText("没有符合筛选条件的卡片", role = ApkUiTextRole.ActionLabel)
                         Spacer(Modifier.height(2.dp))
-                        ApkUiKitText("试试换个关键词，或清除标签 / 状态筛选", role = ApkUiTextRole.Note)
-                        if (ui.query.isNotBlank() || ui.filter != "all" || ui.selectedTag != null) {
+                        ApkUiKitText("试试换个关键词，或清除标签 / 状态 / 类型筛选", role = ApkUiTextRole.Note)
+                        if (ui.query.isNotBlank() || ui.filter != "all" || ui.selectedTag != null || ui.kindFilter != null) {
                             Spacer(Modifier.height(10.dp))
                             StyleButton(
                                 text = "清除筛选条件",
@@ -326,6 +351,7 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
                                     ui.query = ""
                                     ui.filter = "all"
                                     ui.selectedTag = null
+                                    ui.kindFilter = null
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -336,7 +362,7 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
         }
     }
     if (hasCards) {
-        val visible = filterCards(snap, ui.query, ui.filter, ui.selectedTag)
+        val visible = filterCards(snap, ui.query, ui.filter, ui.selectedTag, ui.kindFilter)
         // One lazy item per card: with many recognised URLs only on-screen rows are composed.
         items(visible, key = { it.sha256 }) { entry ->
             // Rows slide into place when search / filter / tag changes narrow or widen the list.

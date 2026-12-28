@@ -23,6 +23,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -61,6 +62,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.core.graphics.scale
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -101,6 +103,11 @@ import java.net.URLEncoder
 
 /** Target width of the live editor preview frames; export and apply still render full size. */
 private const val PREVIEW_WIDTH = 720
+
+private val LAYER_COLOR_PRESETS = listOf(
+    -1 to "白", 0xFF111827.toInt() to "黑", 0xFFEF4444.toInt() to "红",
+    0xFF3B82F6.toInt() to "蓝", 0xFF22C55E.toInt() to "绿", 0xFFF59E0B.toInt() to "橙",
+)
 
 private data class EditorSnapshot(
     val templateId: String,
@@ -179,6 +186,7 @@ fun DesignEditorScreen(
     var badgeRegion by remember { mutableStateOf<MosaicRect?>(null) }
     var pickingBadge by remember { mutableStateOf(false) }
     var showStickers by remember { mutableStateOf(false) }
+    var layerColorPicker by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
     var undoStack by remember { mutableStateOf(listOf<EditorSnapshot>()) }
@@ -242,6 +250,10 @@ fun DesignEditorScreen(
     }
 
     fun pushUndo() {
+        // The custom colour wheel has no end callback, so a pending colour step is closed here
+        // and kept as its own undo entry before the discrete edit is recorded.
+        pendingUndo?.let { undoStack = (undoStack + it).takeLast(20) }
+        pendingUndo = null
         undoStack = (undoStack + snapshot()).takeLast(20)
         redoStack = emptyList()
     }
@@ -257,6 +269,7 @@ fun DesignEditorScreen(
     }
 
     fun undo() {
+        if (pendingUndo != null) endSlider()
         val prev = undoStack.lastOrNull() ?: return
         redoStack = redoStack + snapshot()
         undoStack = undoStack.dropLast(1)
@@ -264,6 +277,7 @@ fun DesignEditorScreen(
     }
 
     fun redo() {
+        if (pendingUndo != null) endSlider()
         val next = redoStack.lastOrNull() ?: return
         undoStack = undoStack + snapshot()
         redoStack = redoStack.dropLast(1)
@@ -301,6 +315,26 @@ fun DesignEditorScreen(
     fun updateLayer(transform: (LayerSpec) -> LayerSpec) {
         if (selectedLayer !in layers.indices) return
         layers = layers.mapIndexed { index, layer -> if (index == selectedLayer) transform(layer) else layer }
+    }
+
+    /** Moves the layer at [from] to [to] in paint order (higher index = closer to the viewer). */
+    fun moveLayer(from: Int, to: Int) {
+        if (from !in layers.indices || to !in layers.indices || from == to) return
+        pushUndo()
+        val next = layers.toMutableList()
+        val moved = next.removeAt(from)
+        next.add(to, moved)
+        layers = next
+        selectedLayer = to
+    }
+
+    fun duplicateLayer(index: Int) {
+        if (index !in layers.indices) return
+        pushUndo()
+        val source = layers[index]
+        val base = source.name.ifBlank { source.kind }.take(12)
+        layers = layers + source.copy(name = "$base 副本")
+        selectedLayer = layers.lastIndex
     }
 
     fun updateMosaic(transform: (MosaicRect) -> MosaicRect) {
@@ -443,13 +477,41 @@ fun DesignEditorScreen(
     val baselineState = baseline.copy(selectedLayer = -1, selectedMosaic = -1, showOriginal = false)
     val dirty = currentState != baselineState
     val requestClose = { if (dirty) confirmDiscard = true else onDismiss() }
+    // With a layer selected the preview doubles as a direct-manipulation surface.
+    val canDragLayer = selectedLayer in layers.indices && !showOriginal
     StyleBottomSheet(title = "编辑卡面 · $shortLabel", onDismissRequest = { requestClose() }) {
         Column(Modifier.fillMaxWidth()) {
             // ---- live preview framed by the brand gradient ----
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(WcBrandBrush).padding(10.dp)) {
                 Box(
                     Modifier.fillMaxWidth().aspectRatio(1.586f).clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .then(
+                            if (canDragLayer) {
+                                Modifier.pointerInput(selectedLayer) {
+                                    detectDragGestures(
+                                        onDragStart = { beginSlider() },
+                                        onDragEnd = { endSlider() },
+                                        onDragCancel = { endSlider() },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            // The composed frame keeps the card aspect ratio, so a
+                                            // pixel delta maps straight onto the 0..1 layer anchor.
+                                            val w = size.width.toFloat().coerceAtLeast(1f)
+                                            val h = size.height.toFloat().coerceAtLeast(1f)
+                                            updateLayer { layer ->
+                                                layer.copy(
+                                                    x = (layer.x + dragAmount.x / w).coerceIn(0f, 1f),
+                                                    y = (layer.y + dragAmount.y / h).coerceIn(0f, 1f),
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     // Old and new frames crossfade so dragging a slider reads as a smooth change
@@ -910,7 +972,10 @@ fun DesignEditorScreen(
                     Spacer(Modifier.height(8.dp))
                     ApkUiKitText("还没有图层；点上面的按钮添加文字、色块、圆点、贴纸或内置贴纸", role = ApkUiTextRole.Note)
                 }
-                layers.forEachIndexed { index, layer ->
+                // Topmost layer first, matching the stacking order on the card: later entries are
+                // drawn on top, so "上移" moves a layer one step towards the top of this list.
+                layers.indices.reversed().forEach { index ->
+                    val layer = layers[index]
                     Spacer(Modifier.height(8.dp))
                     val layerTag = if (layer.kind == "sticker") StickerCatalog.label(layer.text) else layer.text.take(8)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -918,7 +983,13 @@ fun DesignEditorScreen(
                             text = (if (selectedLayer == index) "● " else "○ ") +
                                 "${layer.name.ifBlank { layer.kind }} $layerTag",
                             selected = selectedLayer == index,
-                            onClick = { selectedLayer = index },
+                            onClick = {
+                                if (selectedLayer != index && layerColorPicker) {
+                                    endSlider()
+                                    layerColorPicker = false
+                                }
+                                selectedLayer = index
+                            },
                             modifier = Modifier.weight(1f),
                         )
                         Spacer(Modifier.width(6.dp))
@@ -926,6 +997,10 @@ fun DesignEditorScreen(
                             text = "删除",
                             icon = R.drawable.ic_ui_delete,
                             onClick = {
+                                if (layerColorPicker) {
+                                    endSlider()
+                                    layerColorPicker = false
+                                }
                                 pushUndo()
                                 layers = layers.filterIndexed { i, _ -> i != index }
                                 if (selectedLayer == index) selectedLayer = -1
@@ -933,12 +1008,37 @@ fun DesignEditorScreen(
                             },
                         )
                     }
+                    if (selectedLayer == index) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            StyleButton(
+                                text = "上移",
+                                enabled = index < layers.lastIndex,
+                                modifier = Modifier.weight(1f),
+                                onClick = { moveLayer(index, index + 1) },
+                            )
+                            StyleButton(
+                                text = "下移",
+                                enabled = index > 0,
+                                modifier = Modifier.weight(1f),
+                                onClick = { moveLayer(index, index - 1) },
+                            )
+                            StyleButton(
+                                text = "复制",
+                                icon = R.drawable.ic_ui_copy,
+                                modifier = Modifier.weight(1f),
+                                onClick = { duplicateLayer(index) },
+                            )
+                        }
+                    }
                 }
             }
             if (selectedLayer in layers.indices) {
                 val layer = layers[selectedLayer]
                 Spacer(Modifier.height(8.dp))
                 WcPanel {
+                    ApkUiKitText("在预览图上直接拖动可移动这个图层，也可以用下面的滑杆微调", role = ApkUiTextRole.Note)
+                    Spacer(Modifier.height(4.dp))
                     EditorSlider(
                         label = "横向位置",
                         valueText = "%.2f".format(layer.x),
@@ -1079,14 +1179,48 @@ fun DesignEditorScreen(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            listOf(
-                                -1 to "白", 0xFF111827.toInt() to "黑", 0xFFEF4444.toInt() to "红",
-                                0xFF3B82F6.toInt() to "蓝", 0xFF22C55E.toInt() to "绿", 0xFFF59E0B.toInt() to "橙",
-                            ).forEach { (color, label) ->
-                                StyleChip(text = label, selected = layer.color == color, onClick = {
-                                    if (layer.color != color) { pushUndo(); updateLayer { it.copy(color = color) } }
+                            LAYER_COLOR_PRESETS.forEach { (color, label) ->
+                                StyleChip(text = label, selected = layer.color == color && !layerColorPicker, onClick = {
+                                    if (layer.color != color) {
+                                        pushUndo()
+                                        updateLayer { it.copy(color = color) }
+                                    }
+                                    if (layerColorPicker) {
+                                        endSlider()
+                                        layerColorPicker = false
+                                    }
                                 })
                             }
+                            StyleChip(
+                                text = "自定义",
+                                selected = layerColorPicker || LAYER_COLOR_PRESETS.none { it.first == layer.color },
+                                onClick = {
+                                    if (layerColorPicker) {
+                                        endSlider()
+                                        layerColorPicker = false
+                                    } else {
+                                        layerColorPicker = true
+                                    }
+                                },
+                            )
+                        }
+                        if (layerColorPicker) {
+                            Spacer(Modifier.height(8.dp))
+                            StyleColorPicker(
+                                color = Color(layer.color),
+                                onColorChange = { picked ->
+                                    val argb = picked.toArgb()
+                                    // Read the live state: the lambda outlives this composition.
+                                    if (layers.getOrNull(selectedLayer)?.color != argb) {
+                                        // One undo step for the whole colour adjustment; the step is
+                                        // committed when the picker closes or another edit starts.
+                                        beginSlider()
+                                        updateLayer { it.copy(color = argb) }
+                                    }
+                                },
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            ApkUiKitText("拖动色盘选择任意颜色，点「自定义」收起；收起后本次调色记为一步撤销", role = ApkUiTextRole.Note)
                         }
                     }
                 }

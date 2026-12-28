@@ -28,6 +28,7 @@ import com.uuapi.apkuikit.ApkUiTextRole
 import com.uuapi.apkuikit.ConfirmDialog
 import com.uuapi.apkuikit.StyleBottomSheet
 import com.uuapi.apkuikit.StyleButton
+import com.uuapi.apkuikit.StyleSearchField
 import com.uuapi.apkuikit.StyleTextField
 import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.walletcanvas.R
@@ -59,6 +60,7 @@ fun DesignManagerScreen(
     var busy by remember { mutableStateOf(false) }
     var renameId by remember { mutableStateOf<String?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<DesignSpec?>(null) }
 
     fun runAction(block: () -> ApplyResult) {
@@ -124,6 +126,15 @@ fun DesignManagerScreen(
                     modifier = Modifier.weight(1f),
                 )
             }
+            if (config != null && config.designs.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                StyleSearchField(
+                    query = query,
+                    onQueryChange = { query = it.take(40) },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = "搜索设计名称或模板",
+                )
+            }
             Spacer(Modifier.height(14.dp))
 
             if (config == null) {
@@ -137,7 +148,33 @@ fun DesignManagerScreen(
                     }
                 }
             } else {
-                config.designs.values.sortedByDescending { it.updatedAt }.forEach { spec ->
+                val q = query.trim().lowercase()
+                val allDesigns = config.designs.values.sortedByDescending { it.updatedAt }
+                // Match the saved name, its template label and the internal id so older unnamed
+                // designs can still be found.
+                val visibleDesigns = if (q.isEmpty()) allDesigns else allDesigns.filter { spec ->
+                    spec.name.lowercase().contains(q) ||
+                        spec.id.lowercase().contains(q) ||
+                        (spec.templateId.takeIf { it.isNotBlank() }?.let { DesignCatalog.label(it) }
+                            ?.lowercase()?.contains(q) == true)
+                }
+                if (visibleDesigns.isEmpty()) {
+                    WcPanel {
+                        Column(Modifier.fillMaxWidth()) {
+                            ApkUiKitText("没有找到匹配的设计", role = ApkUiTextRole.ActionLabel)
+                            Spacer(Modifier.height(2.dp))
+                            ApkUiKitText("试试其他名称或模板关键词", role = ApkUiTextRole.Note)
+                            Spacer(Modifier.height(10.dp))
+                            StyleButton(
+                                text = "清除搜索",
+                                icon = R.drawable.ic_ui_close,
+                                onClick = { query = "" },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                visibleDesigns.forEach { spec ->
                     val usage = config.cards.values.count { card ->
                         card.listDesignId == spec.id || card.tapDesignId == spec.id || spec.id in card.rotateDesignIds
                     }
