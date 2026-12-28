@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.uuapi.apkuikit.ApkUiKitText
 import com.uuapi.apkuikit.ApkUiTextRole
+import com.uuapi.apkuikit.ConfirmDialog
 import com.uuapi.apkuikit.SegmentedTabs
 import com.uuapi.apkuikit.StyleBottomSheet
 import com.uuapi.apkuikit.StyleButton
@@ -183,6 +184,7 @@ fun DesignEditorScreen(
     var undoStack by remember { mutableStateOf(listOf<EditorSnapshot>()) }
     var redoStack by remember { mutableStateOf(listOf<EditorSnapshot>()) }
     var pendingUndo by remember { mutableStateOf<EditorSnapshot?>(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
     var favorites by remember { mutableStateOf(stateStore.favoriteTemplates) }
     var recent by remember { mutableStateOf(stateStore.recentTemplates) }
     // One design id per editor session: pressing "保存并套用" repeatedly updates the same
@@ -206,6 +208,9 @@ fun DesignEditorScreen(
         gradientStart, gradientEnd, gradientAngle, showOriginal, mosaicRects, selectedMosaic,
         photoRotation, photoFlip, shine, borderColor, borderWidth, badgeTopFraction, badgeRegion,
     )
+
+    // State at the start of this editing session; leaving with a different look asks first.
+    val baseline = remember { snapshot() }
 
     fun restore(s: EditorSnapshot) {
         templateId = s.templateId
@@ -337,6 +342,7 @@ fun DesignEditorScreen(
                     }.getOrNull()
                 }
                 if (info != null) {
+                    pushUndo()
                     photoPath = info.first
                     if (info.second != 0) {
                         tintColor = info.second
@@ -431,7 +437,13 @@ fun DesignEditorScreen(
     }
 
     val shortLabel = cardLabel.let { if (it.length > 16) it.take(14) + "…" else it }
-    StyleBottomSheet(title = "编辑卡面 · $shortLabel", onDismissRequest = onDismiss) {
+    // Only real design changes count as dirty; selecting a layer/mosaic or previewing the original
+    // card art is a view state, not an edit.
+    val currentState = snapshot().copy(selectedLayer = -1, selectedMosaic = -1, showOriginal = false)
+    val baselineState = baseline.copy(selectedLayer = -1, selectedMosaic = -1, showOriginal = false)
+    val dirty = currentState != baselineState
+    val requestClose = { if (dirty) confirmDiscard = true else onDismiss() }
+    StyleBottomSheet(title = "编辑卡面 · $shortLabel", onDismissRequest = { requestClose() }) {
         Column(Modifier.fillMaxWidth()) {
             // ---- live preview framed by the brand gradient ----
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(WcBrandBrush).padding(10.dp)) {
@@ -589,7 +601,7 @@ fun DesignEditorScreen(
                         StyleButton(
                             text = "改回模板",
                             modifier = Modifier.weight(1f),
-                            onClick = { photoPath = null },
+                            onClick = { if (photoPath != null) { pushUndo(); photoPath = null } },
                         )
                     }
                 }
@@ -635,7 +647,7 @@ fun DesignEditorScreen(
                     title = "显示卡名",
                     summary = "在卡面左下角叠加文字",
                     checked = showName,
-                    onChange = { showName = it },
+                    onChange = { if (showName != it) { pushUndo(); showName = it } },
                 )
                 if (showName) {
                     Spacer(Modifier.height(6.dp))
@@ -766,26 +778,31 @@ fun DesignEditorScreen(
                         title = "叠加照片主色",
                         summary = "提取的主色 #%06X".format(tintColor and 0xFFFFFF),
                         checked = tintEnabled,
-                        onChange = { tintEnabled = it },
+                        onChange = { if (tintEnabled != it) { pushUndo(); tintEnabled = it } },
                     )
                 }
                 EditorSwitchRow(
                     title = "相似卡防混淆色标",
                     summary = "按卡片自动生成右上角彩色标记，同银行多卡可区分",
                     checked = accent,
-                    onChange = { accent = it },
+                    onChange = { if (accent != it) { pushUndo(); accent = it } },
                 )
                 EditorSwitchRow(
                     title = "卡面光泽",
                     summary = "叠加斜向高光带",
                     checked = shine,
-                    onChange = { shine = it },
+                    onChange = { if (shine != it) { pushUndo(); shine = it } },
                 )
                 EditorSwitchRow(
                     title = "卡面描边",
                     summary = "沿圆角边缘绘制描边",
                     checked = borderColor != 0,
-                    onChange = { enabled -> borderColor = if (enabled) -1 else 0 },
+                    onChange = { enabled ->
+                        if ((borderColor != 0) != enabled) {
+                            pushUndo()
+                            borderColor = if (enabled) -1 else 0
+                        }
+                    },
                 )
                 if (borderColor != 0) {
                     Spacer(Modifier.height(6.dp))
@@ -797,7 +814,12 @@ fun DesignEditorScreen(
                             -1 to "白", 0xFF111827.toInt() to "黑", 0xFFF59E0B.toInt() to "金",
                             0xFF3B82F6.toInt() to "蓝", 0xFFEC4899.toInt() to "粉",
                         ).forEach { (color, label) ->
-                            StyleChip(text = label, selected = borderColor == color, onClick = { borderColor = color })
+                            StyleChip(text = label, selected = borderColor == color, onClick = {
+                                if (borderColor != color) {
+                                    pushUndo()
+                                    borderColor = color
+                                }
+                            })
                         }
                     }
                     Spacer(Modifier.height(6.dp))
@@ -1180,7 +1202,7 @@ fun DesignEditorScreen(
 
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                StyleButton(onClick = onDismiss, text = "取消", modifier = Modifier.weight(1f))
+                StyleButton(onClick = { requestClose() }, text = "取消", modifier = Modifier.weight(1f))
                 StyleButton(
                     text = if (busy) "正在套用…" else "保存并套用",
                     icon = R.drawable.ic_ui_check,
@@ -1206,6 +1228,22 @@ fun DesignEditorScreen(
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (confirmDiscard) {
+        ConfirmDialog(
+            visible = true,
+            title = "放弃当前修改？",
+            message = "退出后本次编辑的调整不会保存；已经套用到卡片上的卡面不受影响。",
+            confirmLabel = "放弃修改",
+            dismissLabel = "继续编辑",
+            destructive = true,
+            onConfirm = {
+                confirmDiscard = false
+                onDismiss()
+            },
+            onDismiss = { confirmDiscard = false },
+        )
     }
 
     if (showLibrary) {

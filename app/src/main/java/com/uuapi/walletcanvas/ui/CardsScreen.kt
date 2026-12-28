@@ -317,6 +317,19 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
                         ApkUiKitText("没有符合筛选条件的卡片", role = ApkUiTextRole.ActionLabel)
                         Spacer(Modifier.height(2.dp))
                         ApkUiKitText("试试换个关键词，或清除标签 / 状态筛选", role = ApkUiTextRole.Note)
+                        if (ui.query.isNotBlank() || ui.filter != "all" || ui.selectedTag != null) {
+                            Spacer(Modifier.height(10.dp))
+                            StyleButton(
+                                text = "清除筛选条件",
+                                icon = R.drawable.ic_ui_close,
+                                onClick = {
+                                    ui.query = ""
+                                    ui.filter = "all"
+                                    ui.selectedTag = null
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }

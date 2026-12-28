@@ -1,6 +1,7 @@
 package com.uuapi.walletcanvas.core.artwork
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
@@ -105,25 +106,32 @@ object ArtworkComposer {
         val badge = if (spec.preserveOriginalBadge && original != null) {
             if (badgeRegion != null) cropRegion(original, badgeRegion) else cropTopBand(original, spec.badgeTopFraction)
         } else null
-        return compose(
-            spec = spec,
-            original = original,
-            badgeOverlay = badge,
-            badgeRegion = badgeRegion,
-            accentSeed = if (spec.accentFromCard) cardKey else null,
-            targetWidth = targetWidth,
-            namePainter = { canvas, rect ->
-                if (spec.showCardName && spec.cardName.isNotBlank()) {
-                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.WHITE
-                        textSize = rect.height() * 0.055f
-                        isFakeBoldText = true
-                        setShadowLayer(rect.height() * 0.006f, 0f, rect.height() * 0.003f, 0x99000000.toInt())
+        return try {
+            compose(
+                spec = spec,
+                original = original,
+                badgeOverlay = badge,
+                badgeRegion = badgeRegion,
+                accentSeed = if (spec.accentFromCard) cardKey else null,
+                targetWidth = targetWidth,
+                namePainter = { canvas, rect ->
+                    if (spec.showCardName && spec.cardName.isNotBlank()) {
+                        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.WHITE
+                            textSize = rect.height() * 0.055f
+                            isFakeBoldText = true
+                            setShadowLayer(rect.height() * 0.006f, 0f, rect.height() * 0.003f, 0x99000000.toInt())
+                        }
+                        canvas.drawText(spec.cardName, rect.width() * 0.07f, rect.height() * 0.88f, paint)
                     }
-                    canvas.drawText(spec.cardName, rect.width() * 0.07f, rect.height() * 0.88f, paint)
-                }
-            },
-        )
+                },
+            )
+        } finally {
+            // compose() has finished drawing both bitmaps; release their native memory right away
+            // instead of waiting for the next GC.
+            badge?.recycle()
+            original?.recycle()
+        }
     }
 
     private fun cropTopBand(src: Bitmap, fraction: Float): Bitmap {
@@ -243,10 +251,33 @@ object ArtworkComposer {
         return out
     }
 
+    /**
+     * Decodes an image file, downsampling while both sides still stay at or above the requested
+     * size. Large camera photos would otherwise be decoded at full sensor resolution just to be
+     * cropped and shrunk to card size right afterwards.
+     */
+    private fun decodeSampled(path: String, reqW: Int, reqH: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(path, bounds) }.getOrNull() ?: return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= reqW && bounds.outHeight / (sample * 2) >= reqH) {
+            sample *= 2
+        }
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        return runCatching { BitmapFactory.decodeFile(path, options) }.getOrNull()
+    }
+
     private fun loadBase(spec: DesignSpec, w: Int, h: Int): Bitmap {
         val file = spec.sourcePath?.let { runCatching { File(it) }.getOrNull() }
         if (file?.isFile == true) {
-            val decoded = runCatching { android.graphics.BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+            // After a 90/270 degree rotation the source's height feeds the output width and vice versa.
+            val swapped = spec.photoRotation % 180 != 0
+            val decoded = decodeSampled(
+                file.absolutePath,
+                if (swapped) h else w,
+                if (swapped) w else h,
+            )
             if (decoded != null) {
                 return preparePhoto(decoded, spec, w, h)
             }
@@ -332,14 +363,19 @@ object ArtworkComposer {
                     }
                 }
                 "image" -> {
+                    val dstWidth = w * 0.3f * layer.scale
+                    // Decode the sticker no larger than it will actually be drawn.
                     val bmp = layer.imagePath?.let { path ->
-                        runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
+                        decodeSampled(path, dstWidth.roundToInt().coerceAtLeast(1), 1)
                     }
                     if (bmp != null) {
-                        val dstWidth = w * 0.3f * layer.scale
-                        val dstHeight = dstWidth * bmp.height / bmp.width
-                        val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = paint.alpha }
-                        canvas.drawBitmap(bmp, null, RectF(0f, 0f, dstWidth, dstHeight), imgPaint)
+                        try {
+                            val dstHeight = dstWidth * bmp.height / bmp.width
+                            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = paint.alpha }
+                            canvas.drawBitmap(bmp, null, RectF(0f, 0f, dstWidth, dstHeight), imgPaint)
+                        } finally {
+                            bmp.recycle()
+                        }
                     }
                 }
                 else -> {
