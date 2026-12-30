@@ -189,15 +189,19 @@ class ArtworkCoordinator(
         ApplyResult(true, if (ids.isEmpty()) "已关闭轮换" else "已开启每日轮换（${ids.size} 个设计）")
     }
 
-    /** Enables the `charging` rule: while charging, cards use the built-in prism design. */
+    /**
+     * Enables the `charging` rule: while charging, cards use the rule's chosen design (built-in
+     * prism by default). An existing choice is kept when the rule is toggled.
+     */
     fun setChargingRule(enabled: Boolean): ApplyResult = synchronized(lock) {
         val config = bridge.readConfigOrNull() ?: return configUnreadable
-        val ensured = ensureBuiltinDesign(config, CHARGING_THEME_ID, "Prism", "prism")
-        val rules = ensured.second.rules.filterNot { it.trigger == "charging" } +
-            SkinRule(trigger = "charging", theme = CHARGING_THEME_ID, enabled = enabled)
-        val next = ensured.second.copy(rules = rules)
+        val existing = config.rules.firstOrNull { it.trigger == "charging" }
+        val theme = resolveRuleThemeChoice(existing, config.designs, CHARGING_THEME_ID)
+        val designs = ensureRuleDefaultDesign(config, theme, CHARGING_THEME_ID, "Prism", "prism")
+        val rules = upsertRule(config.rules, SkinRule(trigger = "charging", theme = theme, enabled = enabled))
+        val next = config.copy(designs = designs, rules = rules)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
-        if (enabled) publishIfMissing(ensured.first)
+        healLocked(next)
         val backedUp = autoBackup(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, if (enabled) "已开启充电中换肤" else "已关闭充电中换肤")
@@ -205,15 +209,19 @@ class ArtworkCoordinator(
         ApplyResult(true, message + backupNote(backedUp))
     }
 
-    /** Enables the `low_battery` rule: below 20% battery, cards use the built-in carbon design. */
+    /**
+     * Enables the `low_battery` rule: below 20% battery, cards use the rule's chosen design
+     * (built-in carbon by default). An existing choice is kept when the rule is toggled.
+     */
     fun setLowBatteryRule(enabled: Boolean): ApplyResult = synchronized(lock) {
         val config = bridge.readConfigOrNull() ?: return configUnreadable
-        val ensured = ensureBuiltinDesign(config, DARK_THEME_ID, "Carbon", "carbon")
-        val rules = ensured.second.rules.filterNot { it.trigger == "low_battery" } +
-            SkinRule(trigger = "low_battery", theme = DARK_THEME_ID, enabled = enabled)
-        val next = ensured.second.copy(rules = rules)
+        val existing = config.rules.firstOrNull { it.trigger == "low_battery" }
+        val theme = resolveRuleThemeChoice(existing, config.designs, DARK_THEME_ID)
+        val designs = ensureRuleDefaultDesign(config, theme, DARK_THEME_ID, "Carbon", "carbon")
+        val rules = upsertRule(config.rules, SkinRule(trigger = "low_battery", theme = theme, enabled = enabled))
+        val next = config.copy(designs = designs, rules = rules)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
-        if (enabled) publishIfMissing(ensured.first)
+        healLocked(next)
         val backedUp = autoBackup(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, if (enabled) "已开启低电量换肤" else "已关闭低电量换肤")
@@ -415,22 +423,16 @@ class ArtworkCoordinator(
     }
 
     /**
-     * Enables the `dark_mode` rule: when the system is in night mode the hook serves the
-     * built-in carbon design for every card. Ensures the theme design and artwork exist.
+     * Enables the `dark_mode` rule: when the system is in night mode the hook serves the rule's
+     * chosen design (built-in carbon by default) for every card. Ensures the default design and
+     * the rule's artwork exist.
      */
     fun setDarkModeRule(enabled: Boolean): ApplyResult = synchronized(lock) {
         val config = bridge.readConfigOrNull() ?: return configUnreadable
-        var designs = config.designs
-        if (enabled && !designs.containsKey(DARK_THEME_ID)) {
-            designs = designs + (DARK_THEME_ID to DesignSpec(
-                id = DARK_THEME_ID,
-                name = "Carbon",
-                templateId = "carbon",
-                sourcePath = null,
-            ))
-        }
-        val rules = config.rules.filterNot { it.trigger == "dark_mode" } +
-            SkinRule(trigger = "dark_mode", theme = DARK_THEME_ID, enabled = enabled)
+        val existing = config.rules.firstOrNull { it.trigger == "dark_mode" }
+        val theme = resolveRuleThemeChoice(existing, config.designs, DARK_THEME_ID)
+        val designs = ensureRuleDefaultDesign(config, theme, DARK_THEME_ID, "Carbon", "carbon")
+        val rules = upsertRule(config.rules, SkinRule(trigger = "dark_mode", theme = theme, enabled = enabled))
         val next = config.copy(designs = designs, rules = rules)
         if (!bridge.writeConfig(next)) {
             return ApplyResult(false, "写入配置失败，请检查 root 权限")
@@ -444,6 +446,45 @@ class ArtworkCoordinator(
         )
         val message = if (enabled) "已开启，重新打开 Wallet 后生效" else "已关闭，重新打开 Wallet 后生效"
         ApplyResult(true, message + backupNote(backedUp))
+    }
+
+    /**
+     * Points a single-theme scenario rule (dark_mode / schedule / schedule_weekend / charging /
+     * low_battery) at any saved design, built-in or custom.
+     */
+    fun setRuleTheme(trigger: String, designId: String): ApplyResult = synchronized(lock) {
+        if (trigger == "daily_rotate") return ApplyResult(false, "每日轮换在多个内置设计之间轮换，不能只换成单个设计")
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
+        val rule = config.rules.firstOrNull { it.trigger == trigger }
+            ?: return ApplyResult(false, "请先开启${ruleLabel(trigger)}")
+        val spec = config.designs[designId] ?: return ApplyResult(false, "找不到这个设计")
+        val name = spec.name.ifBlank { spec.id }
+        if (rule.theme == designId) return ApplyResult(true, "${ruleLabel(trigger)}已经在使用「$name」")
+        val next = config.copy(rules = upsertRule(config.rules, rule.copy(theme = designId)))
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        healLocked(next)
+        val backedUp = autoBackup(next)
+        RootShell.forceStopWallet()
+        state.addEvent(TimelineKind.STATUS, "已更换${ruleLabel(trigger)}的设计", "「$name」")
+        ApplyResult(true, "已将${ruleLabel(trigger)}换成「$name」，重新打开 Wallet 后生效${backupNote(backedUp)}")
+    }
+
+    /**
+     * Moves a scenario rule one step up or down in priority: when several rules match, the rule
+     * stored earlier in the config wins.
+     */
+    fun moveRulePriority(trigger: String, up: Boolean): ApplyResult = synchronized(lock) {
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
+        val nextRules = shiftRule(config.rules, trigger, if (up) -1 else 1)
+        if (nextRules == config.rules) {
+            return ApplyResult(false, "已经在最${if (up) "前" else "后"}面了")
+        }
+        val next = config.copy(rules = nextRules)
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
+        val backedUp = autoBackup(next)
+        RootShell.forceStopWallet()
+        state.addEvent(TimelineKind.STATUS, "已调整规则优先级", "${ruleLabel(trigger)}${if (up) "上移" else "下移"}")
+        ApplyResult(true, "已调整规则优先级，重新打开 Wallet 后生效${backupNote(backedUp)}")
     }
 
     /**
@@ -527,6 +568,16 @@ class ArtworkCoordinator(
         return checked to fixed
     }
 
+    /**
+     * Parses backup text and imports it through [importConfig]. Invalid content leaves every
+     * setting untouched and reports why, so the backup sheet can show the failure safely.
+     */
+    fun importConfigText(raw: String): ApplyResult {
+        val parsed = bridge.parseConfig(raw)
+            ?: return ApplyResult(false, "这份备份的内容无法识别，未做任何修改")
+        return importConfig(parsed)
+    }
+
     /** Replaces the whole bridge config (used by file-level backup import) and restarts Wallet. */
     fun importConfig(imported: BridgeConfig): ApplyResult = synchronized(lock) {
         val current = bridge.readConfigOrNull() ?: return configUnreadable
@@ -549,27 +600,31 @@ class ArtworkCoordinator(
     }
 
     /**
-     * Enables a schedule rule: 22:00–07:00 local time serves the built-in carbon design.
-     * When [weekendOnly] is true the rule only applies on Saturday/Sunday (trigger
-     * "schedule_weekend"), so both a daily and a weekend rule can coexist.
+     * Enables a schedule rule: 22:00–07:00 local time serves the rule's chosen design (built-in
+     * carbon by default). When [weekendOnly] is true the rule only applies on Saturday/Sunday
+     * (trigger "schedule_weekend"), so both a daily and a weekend rule can coexist.
      */
     fun setScheduleRule(enabled: Boolean, weekendOnly: Boolean = false): ApplyResult = synchronized(lock) {
         val config = bridge.readConfigOrNull() ?: return configUnreadable
         val trigger = if (weekendOnly) "schedule_weekend" else "schedule"
-        val theme = ensureBuiltinDesign(config, DARK_THEME_ID, "Carbon", "carbon")
-        val nextConfig = theme.second
-        val rules = nextConfig.rules.filterNot { it.trigger == trigger } + SkinRule(
-            trigger = trigger,
-            theme = DARK_THEME_ID,
-            enabled = enabled,
-            startMinute = 22 * 60,
-            endMinute = 7 * 60,
-            daysMask = if (weekendOnly) WEEKEND_MASK else 127,
-            windows = listOf("1320-420"),
+        val existing = config.rules.firstOrNull { it.trigger == trigger }
+        val theme = resolveRuleThemeChoice(existing, config.designs, DARK_THEME_ID)
+        val designs = ensureRuleDefaultDesign(config, theme, DARK_THEME_ID, "Carbon", "carbon")
+        val rules = upsertRule(
+            config.rules,
+            SkinRule(
+                trigger = trigger,
+                theme = theme,
+                enabled = enabled,
+                startMinute = 22 * 60,
+                endMinute = 7 * 60,
+                daysMask = if (weekendOnly) WEEKEND_MASK else 127,
+                windows = listOf("1320-420"),
+            ),
         )
-        val next = nextConfig.copy(rules = rules)
+        val next = config.copy(designs = designs, rules = rules)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
-        if (enabled) publishIfMissing(theme.first)
+        healLocked(next)
         val backedUp = autoBackup(next)
         RootShell.forceStopWallet()
         val label = if (weekendOnly) "周末定时换肤（22:00–07:00）" else "定时换肤（22:00–07:00）"
@@ -590,19 +645,44 @@ class ArtworkCoordinator(
             config = ensured.second
             themes += id
         }
-        val rules = config.rules.filterNot { it.trigger == "daily_rotate" } + SkinRule(
-            trigger = "daily_rotate",
-            enabled = enabled,
-            themes = themes,
+        val rules = upsertRule(
+            config.rules,
+            SkinRule(
+                trigger = "daily_rotate",
+                theme = "",
+                enabled = enabled,
+                themes = themes,
+            ),
         )
         val next = config.copy(rules = rules)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
-        if (enabled) themes.forEach { id -> next.designs[id]?.let { publishIfMissing(it) } }
+        healLocked(next)
         val backedUp = autoBackup(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, if (enabled) "已开启每日轮换" else "已关闭每日轮换")
         val message = if (enabled) "已开启每日轮换，重新打开 Wallet 后生效" else "已关闭每日轮换，重新打开 Wallet 后生效"
         ApplyResult(true, message + backupNote(backedUp))
+    }
+
+    /**
+     * When a rule falls back to its default built-in [defaultId], adds that design to the config
+     * if it is missing. A rule that already points at a saved (built-in or custom) design keeps its
+     * choice untouched.
+     */
+    private fun ensureRuleDefaultDesign(
+        config: BridgeConfig,
+        chosenTheme: String,
+        defaultId: String,
+        defaultName: String,
+        defaultTemplate: String,
+    ): Map<String, DesignSpec> {
+        if (chosenTheme != defaultId || config.designs.containsKey(defaultId)) return config.designs
+        return config.designs + (defaultId to DesignSpec(
+            id = defaultId,
+            name = defaultName,
+            templateId = defaultTemplate,
+            sourcePath = null,
+        ))
     }
 
     private fun ensureBuiltinDesign(

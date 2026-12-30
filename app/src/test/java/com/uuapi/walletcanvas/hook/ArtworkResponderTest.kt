@@ -291,6 +291,45 @@ class ArtworkResponderTest {
         assertEquals(fileUri(hashFor(picked, pickedAt)), responder.resolve(url, "list"))
     }
 
+    @Test fun single_theme_rule_serves_its_chosen_custom_design() {
+        val url = "https://lh3.googleusercontent.com/custom-rule"
+        bridge.writeConfig(
+            BridgeConfig(
+                designs = mapOf("my_design" to design("my_design", 31)),
+                rules = listOf(
+                    SkinRule(
+                        trigger = "schedule",
+                        theme = "my_design",
+                        enabled = true,
+                        startMinute = 0,
+                        endMinute = 24 * 60,
+                        daysMask = 127,
+                        windows = listOf("0-1440"),
+                    ),
+                ),
+            ),
+        )
+        putArtwork(hashFor("my_design", 31))
+        assertEquals(fileUri(hashFor("my_design", 31)), ArtworkResponder(bridge).resolve(url, "list"))
+    }
+
+    @Test fun higher_priority_rule_wins_when_several_rules_match() {
+        val url = "https://lh3.googleusercontent.com/priority-rule"
+        val first = SkinRule(trigger = "daily_rotate", theme = "", enabled = true, themes = listOf("higher"))
+        val second = SkinRule(trigger = "daily_rotate", theme = "", enabled = true, themes = listOf("lower"))
+        val base = BridgeConfig(
+            designs = mapOf("higher" to design("higher", 41), "lower" to design("lower", 42)),
+        )
+        putArtwork(hashFor("higher", 41))
+        putArtwork(hashFor("lower", 42))
+
+        bridge.writeConfig(base.copy(rules = listOf(first, second)))
+        assertEquals(fileUri(hashFor("higher", 41)), ArtworkResponder(bridge).resolve(url, "list"))
+
+        bridge.writeConfig(base.copy(rules = listOf(second, first)))
+        assertEquals(fileUri(hashFor("lower", 42)), ArtworkResponder(bridge).resolve(url, "list"))
+    }
+
     @Test fun mapping_without_generated_artwork_passes_through() {
         val url = "https://lh3.googleusercontent.com/no-png"
         val key = keyOf(url)

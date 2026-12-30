@@ -202,7 +202,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
 
     fun readStatus(): StatusInfo = fs.readText(path("status.json"))?.let { parseStatus(it) } ?: StatusInfo()
 
-    private fun parseConfig(raw: String): BridgeConfig? =
+    internal fun parseConfig(raw: String): BridgeConfig? =
         runCatching { configFromJson(JSONObject(raw)) }.getOrNull()
 
     private fun parseStatus(raw: String): StatusInfo? =

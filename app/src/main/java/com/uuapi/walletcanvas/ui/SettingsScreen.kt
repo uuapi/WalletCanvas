@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +54,7 @@ import com.uuapi.apkuikit.RowDivider
 import com.uuapi.apkuikit.SectionHeader
 import com.uuapi.apkuikit.SettingsActionRow
 import com.uuapi.apkuikit.SettingsSwitchRow
+import com.uuapi.apkuikit.StyleBottomSheet
 import com.uuapi.apkuikit.StyleButton
 import com.uuapi.apkuikit.StyleIcon
 import com.uuapi.apkuikit.ToastHostState
@@ -60,13 +62,17 @@ import com.uuapi.apkuikit.motionDuration
 import com.uuapi.apkuikit.motionEnabled
 import com.uuapi.apkuikit.theme.StatusLevel
 import com.uuapi.walletcanvas.BuildConfig
+import com.uuapi.walletcanvas.core.artwork.DesignCatalog
 import com.uuapi.walletcanvas.core.model.ApplyResult
 import com.uuapi.walletcanvas.core.model.BridgeConfig
+import com.uuapi.walletcanvas.core.model.DesignSpec
+import com.uuapi.walletcanvas.core.model.SkinRule
 import com.uuapi.walletcanvas.core.model.StatusInfo
 import com.uuapi.walletcanvas.core.model.TimelineKind
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import com.uuapi.walletcanvas.core.state.StateStore
+import com.uuapi.walletcanvas.core.state.ruleLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,6 +95,19 @@ private data class SettingsSnapshot(
     val configOk: Boolean,
     val statusOk: Boolean,
 )
+
+/**
+ * Human-readable design a scenario rule currently uses: the saved design's name, the number of
+ * built-in designs for daily rotation, or the built-in fallback when the rule was never enabled.
+ */
+private fun ruleDesignName(config: BridgeConfig, rule: SkinRule?): String {
+    if (rule == null) return "内置默认设计"
+    if (rule.trigger == "daily_rotate") {
+        return if (rule.themes.isEmpty()) "内置默认设计" else "${rule.themes.size} 个内置设计"
+    }
+    val spec = config.designs[rule.theme] ?: return "未找到设计"
+    return spec.name.ifBlank { spec.id }
+}
 
 private fun loadSettingsSnapshot(bridge: BridgeStore): SettingsSnapshot {
     val snapshot = bridge.readUiSnapshot(includeSeen = false)
@@ -113,6 +132,8 @@ fun LazyListScope.SettingsScreen(
         var showRestoreAll by remember { mutableStateOf(false) }
         var showOneShot by remember { mutableStateOf(false) }
         var showDesignManager by remember { mutableStateOf(false) }
+        var showBackups by remember { mutableStateOf(false) }
+        var rulePickerTrigger by remember { mutableStateOf<String?>(null) }
         // StateStore properties are plain SharedPreferences reads, not Compose state: mirror them
         // locally so toggling a switch recomposes immediately instead of waiting for a tab switch.
         var autoRestoreWatchdog by remember { mutableStateOf(stateStore.autoRestoreWatchdog) }
@@ -284,12 +305,13 @@ fun LazyListScope.SettingsScreen(
                 stateStore.autoBackupEnabled = it
             }
         }
+        fun ruleOf(trigger: String): SkinRule? = config.rules.firstOrNull { it.trigger == trigger }
         SectionHeader("场景规则")
         GroupCard {
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_brightness,
                 title = "深色自动换肤",
-                summary = "系统夜间模式时全部卡片切换为内置 Carbon 设计",
+                summary = "系统夜间模式时全部卡片改用「${ruleDesignName(config, ruleOf("dark_mode"))}」",
                 checked = config.rules.any { it.trigger == "dark_mode" && it.enabled },
                 enabled = configOk,
             ) { enabled ->
@@ -299,7 +321,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_clock,
                 title = "定时换肤（每天 22:00–07:00）",
-                summary = "夜间时段自动使用 Carbon 设计，白天按原设置显示",
+                summary = "夜间时段自动使用「${ruleDesignName(config, ruleOf("schedule"))}」，白天按原设置显示",
                 checked = config.rules.any { it.trigger == "schedule" && it.enabled },
                 enabled = configOk,
             ) { enabled ->
@@ -309,7 +331,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_clock,
                 title = "周末定时换肤（周六日 22:00–07:00）",
-                summary = "仅在周六、周日夜间时段使用 Carbon 设计",
+                summary = "仅在周六、周日夜间时段使用「${ruleDesignName(config, ruleOf("schedule_weekend"))}」",
                 checked = config.rules.any { it.trigger == "schedule_weekend" && it.enabled },
                 enabled = configOk,
             ) { enabled ->
@@ -328,8 +350,8 @@ fun LazyListScope.SettingsScreen(
             RowDivider()
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_brightness,
-                title = "充电中换肤（棱镜）",
-                summary = "充电或已充满时自动使用棱镜设计",
+                title = "充电中换肤",
+                summary = "充电或已充满时自动使用「${ruleDesignName(config, ruleOf("charging"))}」",
                 checked = config.rules.any { it.trigger == "charging" && it.enabled },
                 enabled = configOk,
             ) { enabled ->
@@ -338,12 +360,64 @@ fun LazyListScope.SettingsScreen(
             RowDivider()
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_level_warn,
-                title = "低电量换肤（<20% → 碳纤）",
-                summary = "电量低于 20% 时使用碳纤设计",
+                title = "低电量换肤（电量低于 20%）",
+                summary = "电量低于 20% 时自动使用「${ruleDesignName(config, ruleOf("low_battery"))}」",
                 checked = config.rules.any { it.trigger == "low_battery" && it.enabled },
                 enabled = configOk,
             ) { enabled ->
                 runAction { coordinator.setLowBatteryRule(enabled) }
+            }
+        }
+        if (configOk && config.rules.isNotEmpty()) {
+            SectionHeader("规则优先级与设计")
+            GroupCard {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    ApkUiKitText(
+                        "多条规则同时满足时，排在越前面越优先。点按「更换设计」可以为规则选择任意已保存的设计或自定义设计。",
+                        role = ApkUiTextRole.Note,
+                    )
+                }
+                config.rules.forEachIndexed { index, rule ->
+                    RowDivider()
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FColumn(Modifier.weight(1f)) {
+                            ApkUiKitText("${index + 1}. ${ruleLabel(rule.trigger)}", role = ApkUiTextRole.ActionLabel)
+                            Spacer(Modifier.height(2.dp))
+                            ApkUiKitText(
+                                "设计：${ruleDesignName(config, rule)} · " + if (rule.enabled) "已开启" else "已关闭",
+                                role = ApkUiTextRole.Note,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        FColumn(horizontalAlignment = Alignment.End) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StyleButton(
+                                    text = "上移",
+                                    enabled = index > 0,
+                                    onClick = { runAction { coordinator.moveRulePriority(rule.trigger, up = true) } },
+                                )
+                                StyleButton(
+                                    text = "下移",
+                                    enabled = index < config.rules.lastIndex,
+                                    onClick = { runAction { coordinator.moveRulePriority(rule.trigger, up = false) } },
+                                )
+                            }
+                            if (rule.trigger != "daily_rotate") {
+                                Spacer(Modifier.height(6.dp))
+                                StyleButton(
+                                    text = "更换设计",
+                                    primary = rule.trigger == rulePickerTrigger,
+                                    onClick = {
+                                        rulePickerTrigger = rule.trigger.takeIf { it != rulePickerTrigger }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
         SectionHeader("隐私与安全")
@@ -426,6 +500,13 @@ fun LazyListScope.SettingsScreen(
             )
             RowDivider()
             SettingsActionRow(
+                icon = R.drawable.ic_ui_clock,
+                title = "自动备份",
+                summary = "查看最近自动保存的配置备份，可一键恢复",
+                onClick = { showBackups = true },
+            )
+            RowDivider()
+            SettingsActionRow(
                 icon = R.drawable.ic_ui_copy,
                 title = "导出配置快照到时间线",
                 summary = "把当前配置快照记录到时间线，便于回看",
@@ -482,6 +563,65 @@ fun LazyListScope.SettingsScreen(
                 onDismiss = { showDesignManager = false },
                 onRefresh = onRefresh,
             )
+        }
+
+        if (showBackups) {
+            AutoBackupSheet(
+                stateStore = stateStore,
+                coordinator = coordinator,
+                toast = toast,
+                onDismiss = { showBackups = false },
+                onRestored = onRefresh,
+            )
+        }
+
+        rulePickerTrigger?.let { trigger ->
+            val currentTheme = config.rules.firstOrNull { it.trigger == trigger }?.theme
+            StyleBottomSheet(
+                title = "更换设计 · ${ruleLabel(trigger)}",
+                onDismissRequest = { rulePickerTrigger = null },
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    ApkUiKitText(
+                        "选择${ruleLabel(trigger)}生效时使用的设计，选中后会立即停止 Wallet，重新打开后生效。",
+                        role = ApkUiTextRole.Note,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    val pickable = config.designs.values.sortedWith(
+                        compareBy<DesignSpec> { if (it.id.startsWith("builtin_")) 0 else 1 }
+                            .thenByDescending { it.updatedAt },
+                    )
+                    if (pickable.isEmpty()) {
+                        WcPanel {
+                            ApkUiKitText(
+                                "还没有可用的设计，请先在卡面页或设计管理中保存一个设计。",
+                                role = ApkUiTextRole.Note,
+                            )
+                        }
+                    } else {
+                        GroupCard {
+                            pickable.forEachIndexed { index, spec ->
+                                if (index > 0) RowDivider()
+                                val isCurrent = spec.id == currentTheme
+                                SettingsActionRow(
+                                    icon = R.drawable.ic_ui_palette,
+                                    title = spec.name.ifBlank { spec.id } + if (isCurrent) "（当前）" else "",
+                                    summary = if (spec.id.startsWith("builtin_")) {
+                                        "内置 · ${DesignCatalog.label(spec.templateId)}"
+                                    } else {
+                                        "自定义设计"
+                                    },
+                                    onClick = {
+                                        rulePickerTrigger = null
+                                        runAction { coordinator.setRuleTheme(trigger, spec.id) }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
         }
 
         ConfirmDialog(

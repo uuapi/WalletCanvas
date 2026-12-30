@@ -1,10 +1,12 @@
 package com.uuapi.walletcanvas.core.state
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.edit
+import androidx.core.net.toUri
 import com.uuapi.walletcanvas.core.model.TimelineEvent
 import com.uuapi.walletcanvas.core.model.TimelineKind
 import org.json.JSONArray
@@ -147,6 +149,48 @@ class StateStore(context: Context) {
             }
         }
     }
+
+    /**
+     * Automatic backups under Downloads/WalletCanvas/backups visible to this app, newest first.
+     * An unreadable provider yields an empty list; the sheet shows its own empty state.
+     */
+    fun listBackups(): List<BackupEntry> = runCatching {
+        val resolver = appContext.contentResolver
+        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.Downloads._ID,
+            MediaStore.Downloads.DISPLAY_NAME,
+            MediaStore.Downloads.DATE_ADDED,
+            MediaStore.Downloads.SIZE,
+        )
+        val selection = "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.DISPLAY_NAME} LIKE ?"
+        val args = arrayOf("%WalletCanvas/backups%", "walletcanvas-backup-%")
+        val rows = mutableListOf<BackupEntry>()
+        resolver.query(collection, projection, selection, args, "${MediaStore.Downloads.DATE_ADDED} DESC").use { cursor ->
+            if (cursor != null) {
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
+                val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DATE_ADDED)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(nameCol) ?: continue
+                    val timestamp = backupTimestamp(name) ?: (cursor.getLong(dateCol) * 1000L)
+                    rows += BackupEntry(
+                        uri = ContentUris.withAppendedId(collection, cursor.getLong(idCol)).toString(),
+                        name = name,
+                        timestamp = timestamp,
+                        sizeBytes = cursor.getLong(sizeCol),
+                    )
+                }
+            }
+        }
+        rows.sortedByDescending { it.timestamp }
+    }.getOrDefault(emptyList())
+
+    /** Reads a backup returned by [listBackups]; null when it disappeared or cannot be read. */
+    fun readBackup(entry: BackupEntry): String? = runCatching {
+        appContext.contentResolver.openInputStream(entry.uri.toUri())?.bufferedReader()?.use { it.readText() }
+    }.getOrNull()
 
     fun addEvent(kind: TimelineKind, title: String, detail: String = "") {
         val list = events().toMutableList()
