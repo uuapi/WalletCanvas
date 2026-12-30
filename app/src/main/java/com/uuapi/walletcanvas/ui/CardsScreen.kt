@@ -66,14 +66,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal data class CardsSnapshot(val seen: List<SeenEntry>, val config: BridgeConfig)
+internal data class CardsSnapshot(
+    val seen: List<SeenEntry>,
+    val config: BridgeConfig,
+    val seenHealthy: Boolean = true,
+)
+
+/**
+ * Returns the key a card's mapping is actually stored under: the canonical hash when present,
+ * otherwise the raw URL hash written by older builds. Passing this key to every action keeps
+ * legacy mappings visible and editable instead of silently creating a second canonical entry.
+ */
+internal fun resolveCardMappingKey(config: BridgeConfig, entry: SeenEntry): String {
+    if (config.cards.containsKey(entry.sha256)) return entry.sha256
+    val rawKey = ArtworkKeys.sha256(entry.url)
+    return if (config.cards.containsKey(rawKey)) rawKey else entry.sha256
+}
+
+internal fun CardsSnapshot.mappingKeyFor(entry: SeenEntry): String =
+    resolveCardMappingKey(config, entry)
 
 /** Null when the config file exists but could not be read or parsed: the caller keeps its old
  *  data instead of showing an empty library. */
 private fun loadCardsSnapshot(bridge: BridgeStore): CardsSnapshot? {
     val snapshot = bridge.readUiSnapshot(includeSeen = true)
     if (!snapshot.configHealthy) return null
-    return CardsSnapshot(snapshot.seen.orEmpty().dedupByKey(), snapshot.config)
+    return CardsSnapshot(snapshot.seen.orEmpty().dedupByKey(), snapshot.config, snapshot.seenHealthy)
 }
 
 /**
@@ -124,7 +142,8 @@ internal class CardsUi internal constructor(
     /** Opens the card sheet and seeds its drafts from the latest snapshot. */
     fun selectCard(entry: SeenEntry) {
         selectedCard = entry
-        val card = snapshot?.config?.cards?.get(entry.sha256)
+        val snap = snapshot
+        val card = snap?.config?.cards?.get(snap.mappingKeyFor(entry))
         tagDraft = card?.tag.orEmpty()
         rotateDraft = card?.rotateDesignIds?.map { it.removePrefix("builtin_") }.orEmpty()
     }
@@ -172,7 +191,7 @@ private fun filterCards(
 ): List<SeenEntry> {
     val q = query.trim().lowercase()
     return snap.seen.filter { entry ->
-        val card = snap.config.cards[entry.sha256]
+        val card = snap.config.cards[snap.mappingKeyFor(entry)]
         val mapped = card?.enabled == true && (card.listDesignId != null || card.tapDesignId != null)
         val matchesFilter = when (filter) {
             "mapped" -> mapped
@@ -244,21 +263,33 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
     item(key = "cards-header") {
         val seenCount = snap?.seen?.size ?: 0
         val mappedCount = snap?.seen?.count { entry ->
-            val c = snap.config.cards[entry.sha256]
+            val c = snap.config.cards[snap.mappingKeyFor(entry)]
             c?.enabled == true && (c.listDesignId != null || c.tapDesignId != null)
         } ?: 0
-        val loadFailed = snap == null && ui.loadFailed
-        WcPageTitle("卡片", if (loadFailed) "读取卡片列表失败" else "从 Google Wallet 识别到 $seenCount 张卡面")
+        val configFailed = snap == null && ui.loadFailed
+        val seenFailed = snap != null && !snap.seenHealthy && snap.seen.isEmpty()
+        val loadFailed = configFailed || seenFailed
+        val staleFailure = snap != null && ui.loadFailed
+        WcPageTitle(
+            "卡片",
+            when {
+                configFailed -> "读取卡片列表失败"
+                seenFailed -> "读取已识别记录失败"
+                else -> "从 Google Wallet 识别到 $seenCount 张卡面"
+            },
+        )
         Spacer(Modifier.height(12.dp))
         WcHero(
             eyebrow = if (loadFailed) "读取失败" else if (snap?.config?.globalMode == "privacy") "隐私素卡模式开启" else "卡面库",
             headline = when {
-                loadFailed -> "暂时读不到卡片列表"
+                configFailed -> "暂时读不到卡片列表"
+                seenFailed -> "暂时读不到已识别记录"
                 seenCount == 0 -> "还没有识别到卡片"
                 else -> "已换肤 $mappedCount / $seenCount 张"
             },
             message = when {
-                loadFailed -> "请检查 root 权限后重试；已有的卡面映射不会丢失"
+                configFailed -> "请检查 root 权限后重试；已有的卡面映射不会丢失"
+                seenFailed -> "请检查 root 权限后重试；已有的识别记录不会丢失"
                 seenCount == 0 -> "打开一次 Google Wallet 浏览卡片，模块会自动识别卡面"
                 else -> "其余 ${seenCount - mappedCount} 张保持原卡面；点开任意卡片即可套用模板或自定义设计"
             },
@@ -266,6 +297,46 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
             modifier = Modifier.padding(horizontal = 16.dp),
         )
         Spacer(Modifier.height(12.dp))
+        if (staleFailure) {
+            GroupCard(Modifier.padding(horizontal = 16.dp)) {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(14.dp)) {
+                    ApkUiKitText("读取卡片列表失败", role = ApkUiTextRole.ActionLabel)
+                    Spacer(Modifier.height(2.dp))
+                    ApkUiKitText(
+                        "当前显示的是上次成功读取的结果；已有卡面映射不会丢失，请检查 root 权限后重新读取",
+                        role = ApkUiTextRole.Note,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    StyleButton(
+                        text = "重新读取",
+                        icon = R.drawable.ic_ui_refresh,
+                        onClick = ui::refresh,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        if (snap != null && !snap.seenHealthy && snap.seen.isNotEmpty()) {
+            GroupCard(Modifier.padding(horizontal = 16.dp)) {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(14.dp)) {
+                    ApkUiKitText("已识别记录有部分内容无法读取", role = ApkUiTextRole.ActionLabel)
+                    Spacer(Modifier.height(2.dp))
+                    ApkUiKitText(
+                        "列表与已换肤计数可能不完整；已有记录没有被改动，请检查 root 权限后重新读取",
+                        role = ApkUiTextRole.Note,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    StyleButton(
+                        text = "重新读取",
+                        icon = R.drawable.ic_ui_refresh,
+                        onClick = ui::refresh,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
         GroupCard {
             SettingsActionRow(
                 icon = R.drawable.ic_ui_refresh,
@@ -337,7 +408,7 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
                 Spacer(Modifier.height(8.dp))
             }
             val allTags = snap.seen
-                .mapNotNull { e -> snap.config.cards[e.sha256]?.tag?.takeIf { it.isNotBlank() } }
+                .mapNotNull { e -> snap.config.cards[snap.mappingKeyFor(e)]?.tag?.takeIf { it.isNotBlank() } }
                 .distinct()
             if (allTags.isNotEmpty()) {
                 Row(
@@ -392,9 +463,22 @@ internal fun LazyListScope.CardsScreen(ui: CardsUi) {
         item(key = "cards-empty") {
             GroupCard {
                 GroupBlockColumn(Modifier.fillMaxWidth().padding(18.dp)) {
-                    ApkUiKitText("还没有识别到卡片", role = ApkUiTextRole.ActionLabel)
-                    Spacer(Modifier.height(4.dp))
-                    ApkUiKitText("请先打开一次 Google Wallet 浏览卡片，模块会自动识别卡面", role = ApkUiTextRole.Note)
+                    if (!snap.seenHealthy) {
+                        ApkUiKitText("读取已识别记录失败", role = ApkUiTextRole.ActionLabel)
+                        Spacer(Modifier.height(4.dp))
+                        ApkUiKitText("请检查 root 权限后重试；已有的识别记录不会丢失", role = ApkUiTextRole.Note)
+                        Spacer(Modifier.height(10.dp))
+                        StyleButton(
+                            text = "重新读取",
+                            icon = R.drawable.ic_ui_refresh,
+                            onClick = { ui.refresh() },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        ApkUiKitText("还没有识别到卡片", role = ApkUiTextRole.ActionLabel)
+                        Spacer(Modifier.height(4.dp))
+                        ApkUiKitText("请先打开一次 Google Wallet 浏览卡片，模块会自动识别卡面", role = ApkUiTextRole.Note)
+                    }
                 }
             }
         }
@@ -442,7 +526,8 @@ private fun InfoPill(text: String, modifier: Modifier = Modifier, icon: Int? = n
 
 @Composable
 private fun CardEntry(ui: CardsUi, config: BridgeConfig, entry: SeenEntry) {
-    val card = config.cards[entry.sha256]
+    val cardKey = resolveCardMappingKey(config, entry)
+    val card = config.cards[cardKey]
     val mapped = card?.enabled == true && (card.listDesignId != null || card.tapDesignId != null)
     val kind = ArtworkKeys.kindOf(entry.url)
     val previewSpec = previewSpec(config, card)
@@ -454,7 +539,7 @@ private fun CardEntry(ui: CardsUi, config: BridgeConfig, entry: SeenEntry) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 WcCardArt(
                     spec = previewSpec,
-                    cardKey = entry.sha256,
+                    cardKey = cardKey,
                     modifier = Modifier.width(104.dp),
                     originalUrl = entry.url,
                 )
@@ -529,14 +614,14 @@ private fun CardEntry(ui: CardsUi, config: BridgeConfig, entry: SeenEntry) {
                 if (!card?.history.isNullOrEmpty()) {
                     StyleButton(
                         text = "回退",
-                        onClick = { ui.runAction { ui.coordinator.rollback(entry.sha256) } },
+                        onClick = { ui.runAction { ui.coordinator.rollback(cardKey) } },
                         modifier = Modifier.weight(1f),
                     )
                 }
                 if (card?.enabled == true) {
                     StyleButton(
                         text = "还原",
-                        onClick = { ui.runAction { ui.coordinator.restore(entry.sha256) } },
+                        onClick = { ui.runAction { ui.coordinator.restore(cardKey) } },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -554,7 +639,8 @@ internal fun CardsOverlays(ui: CardsUi) {
     val snapshot = ui.snapshot
     ui.selectedCard?.let { card ->
         val config = snapshot?.config
-        val currentCard = config?.cards?.get(card.sha256)
+        val cardKey = snapshot?.mappingKeyFor(card) ?: card.sha256
+        val currentCard = config?.cards?.get(cardKey)
         val kind = ArtworkKeys.kindOf(card.url)
         val recommended = when (kind) {
             CardKind.TRANSIT -> "mesh"
@@ -569,7 +655,7 @@ internal fun CardsOverlays(ui: CardsUi) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     WcCardArt(
                         spec = config?.let { previewSpec(it, currentCard) },
-                        cardKey = card.sha256,
+                        cardKey = cardKey,
                         modifier = Modifier.width(128.dp),
                         originalUrl = card.url,
                     )
@@ -609,7 +695,7 @@ internal fun CardsOverlays(ui: CardsUi) {
                         ui.selectedCard = null
                         ui.runAction {
                             val designId = ui.coordinator.ensureBuiltinTemplate(recommended)
-                            ui.coordinator.apply(card.sha256, designId, slot = slot)
+                            ui.coordinator.apply(cardKey, designId, slot = slot)
                         }
                     },
                 )
@@ -629,7 +715,7 @@ internal fun CardsOverlays(ui: CardsUi) {
                     StyleSwitch(
                         checked = currentCard?.hidden == true,
                         onCheckedChange = { hidden ->
-                            ui.runAction { ui.coordinator.setCardHidden(card.sha256, hidden) }
+                            ui.runAction { ui.coordinator.setCardHidden(cardKey, hidden) }
                         },
                     )
                 }
@@ -644,7 +730,7 @@ internal fun CardsOverlays(ui: CardsUi) {
                         ui.selectedCard = null
                         ui.runAction {
                             val designId = ui.coordinator.ensureBuiltinTemplate(templateId)
-                            ui.coordinator.apply(card.sha256, designId, slot = slot)
+                            ui.coordinator.apply(cardKey, designId, slot = slot)
                         }
                     },
                 )
@@ -682,7 +768,7 @@ internal fun CardsOverlays(ui: CardsUi) {
                     text = "保存标签",
                     icon = R.drawable.ic_ui_bookmark,
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = { ui.runAction { ui.coordinator.setCardTag(card.sha256, ui.tagDraft) } },
+                    onClick = { ui.runAction { ui.coordinator.setCardTag(cardKey, ui.tagDraft) } },
                 )
                 Spacer(Modifier.height(16.dp))
 
@@ -702,7 +788,7 @@ internal fun CardsOverlays(ui: CardsUi) {
                     icon = R.drawable.ic_ui_refresh,
                     primary = ui.rotateDraft.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = { ui.runAction { ui.coordinator.setCardRotation(card.sha256, ui.rotateDraft) } },
+                    onClick = { ui.runAction { ui.coordinator.setCardRotation(cardKey, ui.rotateDraft) } },
                 )
                 Spacer(Modifier.height(16.dp))
             }
@@ -737,7 +823,8 @@ internal fun CardsOverlays(ui: CardsUi) {
                             val designId = ui.coordinator.ensureBuiltinTemplate(templateId)
                             var ok = 0
                             entries.forEach { entry ->
-                                if (ui.coordinator.apply(entry.sha256, designId, slot = chosenSlot).ok) ok++
+                                val key = snap?.let { it.mappingKeyFor(entry) } ?: entry.sha256
+                                if (ui.coordinator.apply(key, designId, slot = chosenSlot).ok) ok++
                             }
                             ApplyResult(ok > 0, if (ok > 0) "已批量套用 ${DesignCatalog.label(templateId)} · $ok 张" else "没有可套用的卡片")
                         }
@@ -761,8 +848,9 @@ internal fun CardsOverlays(ui: CardsUi) {
     }
 
     ui.editorCard?.let { card ->
+        val editorKey = snapshot?.mappingKeyFor(card) ?: card.sha256
         DesignEditorScreen(
-            cardKey = card.sha256,
+            cardKey = editorKey,
             cardLabel = card.label,
             artUrl = card.url,
             slot = ui.slot,

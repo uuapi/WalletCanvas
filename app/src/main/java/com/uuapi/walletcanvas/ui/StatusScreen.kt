@@ -76,6 +76,8 @@ private data class StatusSnapshot(
     val status: StatusInfo,
     val config: BridgeConfig,
     val configOk: Boolean,
+    val statusOk: Boolean,
+    val seenOk: Boolean,
     val rootOk: Boolean,
     val seenCount: Int,
     val seenRecords: Int,
@@ -109,9 +111,19 @@ private fun loadStatusSnapshot(
     // Only chart samples from a readable status; a failed read would show up as a fake drop to 0.
     if (snapshot.statusHealthy) stateStore.addHitSample(status.resolveCount, status.hitCount)
     return StatusSnapshot(
+        status = status,
+        config = config,
+        configOk = snapshot.configHealthy,
+        statusOk = snapshot.statusHealthy,
+        seenOk = snapshot.seenHealthy,
+        rootOk = rootOk,
         // seen.json holds one line per observation; the user-facing count is distinct cards.
-        status, config, snapshot.configHealthy, rootOk, seen.distinctBy { it.sha256 }.size, seen.size,
-        walletVersionName, previous, updateWarning, stateStore.hitSamples(),
+        seenCount = seen.distinctBy { it.sha256 }.size,
+        seenRecords = seen.size,
+        walletVersionName = walletVersionName,
+        previousWalletVersion = previous,
+        walletUpdateWarning = updateWarning,
+        hitSamples = stateStore.hitSamples(),
     )
 }
 
@@ -162,12 +174,14 @@ fun LazyListScope.StatusScreen(
         val seenCount = snap.seenCount
         val activeCount = config.cards.count { it.value.enabled }
         val level = when {
+            !snap.statusOk -> StatusLevel.WARN
             snap.walletUpdateWarning -> StatusLevel.WARN
             status.state == "active" && status.replaceSites > 0 -> StatusLevel.OK
             status.state == "active" || status.state == "loading" -> StatusLevel.INFO
             else -> StatusLevel.WARN
         }
         val conclusion = when {
+            !snap.statusOk -> "读取模块状态失败"
             snap.walletUpdateWarning ->
                 "Google Wallet 已更新（${snap.previousWalletVersion} → ${snap.walletVersionName}），重新打开即可自动适配"
             status.state == "active" && status.replaceSites > 0 -> "卡面替换生效中"
@@ -181,6 +195,7 @@ fun LazyListScope.StatusScreen(
         // User-facing summary derived from state only; status.message carries hook-side details
         // (site counts, observer notes) that belong in the diagnostic report, not the main UI.
         val statusLine = when {
+            !snap.statusOk -> "暂时读不到模块的运行状态，请检查 root 权限后刷新重试"
             snap.walletUpdateWarning -> "新版本首次打开时会自动重新适配卡面入口，无需手动设置"
             status.state == "active" && status.replaceSites > 0 -> "卡面入口已就绪，已套用的卡片会自动显示所选设计"
             status.state == "active" -> "正在准备卡面入口，稍后重新打开 Wallet 即可"
@@ -213,6 +228,32 @@ fun LazyListScope.StatusScreen(
                     Spacer(Modifier.height(2.dp))
                     ApkUiKitText(
                         "下面显示的卡片与设计数量可能不完整；已有配置没有被改动，请检查 root 权限后刷新重试",
+                        role = ApkUiTextRole.Note,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        if (!snap.statusOk) {
+            GroupCard(Modifier.padding(horizontal = 16.dp)) {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(14.dp)) {
+                    ApkUiKitText("读取模块状态失败", role = ApkUiTextRole.ActionLabel)
+                    Spacer(Modifier.height(2.dp))
+                    ApkUiKitText(
+                        "下面显示的卡面入口与检查、替换次数可能没有更新，请检查 root 权限后刷新重试",
+                        role = ApkUiTextRole.Note,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        if (!snap.seenOk) {
+            GroupCard(Modifier.padding(horizontal = 16.dp)) {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(14.dp)) {
+                    ApkUiKitText("读取已识别记录失败", role = ApkUiTextRole.ActionLabel)
+                    Spacer(Modifier.height(2.dp))
+                    ApkUiKitText(
+                        "下面显示的已识别卡面数量可能不完整；已有记录没有被改动，请检查 root 权限后刷新重试",
                         role = ApkUiTextRole.Note,
                     )
                 }

@@ -176,9 +176,14 @@ object RootShell {
         val marker = "\u0001wc$nonce:"
         val command = buildString {
             for ((index, path) in paths.withIndex()) {
-                append("printf '\\001wc$nonce:$index\\n'; cat '")
-                append(path.replace("'", "'\\''"))
-                append("' 2>/dev/null; printf '\\n'; ")
+                val quoted = path.replace("'", "'\\''")
+                // Only files that really exist emit a section, so a missing file leaves no marker
+                // and is reported as null instead of an empty string.
+                append("if [ -f '")
+                append(quoted)
+                append("' ]; then printf '\\001wc$nonce:$index\\n'; cat '")
+                append(quoted)
+                append("' 2>/dev/null; printf '\\n'; fi; ")
             }
         }
         val result = run(command, timeoutSeconds)
@@ -188,15 +193,10 @@ object RootShell {
         for (index in paths.indices) {
             val head = "$marker$index\n"
             val start = out.indexOf(head)
-            if (start < 0) return null
+            if (start < 0) continue
             val contentStart = start + head.length
-            val contentEnd = if (index + 1 < paths.size) {
-                val next = out.indexOf("$marker" + (index + 1) + "\n", contentStart)
-                if (next < 0) return null
-                next - 1
-            } else {
-                out.length - 1
-            }
+            val next = out.indexOf(marker, contentStart)
+            val contentEnd = if (next >= 0) next - 1 else out.length - 1
             if (contentEnd < contentStart) return null
             values[index] = out.substring(contentStart, contentEnd)
         }

@@ -4,6 +4,7 @@
     <string name="tile_label">隐私素卡</string>
     <string name="tile_privacy_on">隐私素卡 · 已开启</string>
     <string name="tile_privacy_off">隐私素卡 · 已关闭</string>
+    <string name="tile_privacy_failed">隐私素卡 · 读取失败</string>
     <string name="sc_privacy_short">隐私素卡</string>
     <string name="sc_privacy_long">切换隐私素卡模式</string>
     <string name="sc_cards_short">卡片</string>

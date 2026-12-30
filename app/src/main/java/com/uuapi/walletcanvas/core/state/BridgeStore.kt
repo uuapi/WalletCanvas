@@ -42,9 +42,12 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
          * path; null when that file is missing. Returns null when the batch itself failed.
          */
         fun readTexts(paths: List<String>): List<String?>? = paths.map { readText(it) }
+        /** False when the backend itself is unavailable (root denied, su failure), not just empty. */
+        fun isReachable(): Boolean
     }
 
     class LocalFs : Fs {
+        override fun isReachable(): Boolean = true
         override fun exists(path: String): Boolean = File(path).isFile
         override fun readText(path: String): String? = runCatching { File(path).readText(Charsets.UTF_8) }.getOrNull()
 
@@ -97,6 +100,7 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
     }
 
     class RootFs : Fs {
+        override fun isReachable(): Boolean = runCatching { RootShell.hasRoot() }.getOrDefault(false)
         override fun exists(path: String): Boolean = RootShell.run("test -f '$path'").ok
         override fun readText(path: String): String? {
             val r = RootShell.run("cat '$path'")
@@ -137,21 +141,33 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
         val paths = names.map { path(it) }
         val texts = fs.readTexts(paths) ?: names.map { fs.readText(it) }
         val rawConfig = texts.getOrNull(0)
-        val config = rawConfig?.let { parseConfig(it) }
+        val config = rawConfig?.takeIf { it.isNotBlank() }?.let { parseConfig(it) }
         val rawStatus = texts.getOrNull(1)
-        val status = rawStatus?.let { parseStatus(it) }
+        val status = rawStatus?.takeIf { it.isNotBlank() }?.let { parseStatus(it) }
         val rawSeen = if (includeSeen) texts.getOrNull(2) else null
+        val seenParsed = if (includeSeen) rawSeen?.let { parseSeenChecked(it) } else null
+        // Only pay for the extra root probe when a raw value came back empty handed.
+        val reachable by lazy { fs.isReachable() }
         // A missing file is normal on first run; a file that exists but came back unreadable or
-        // unparseable must not be mistaken for an empty one by the screens.
+        // unparseable must not be mistaken for an empty one by the screens. An empty string is
+        // treated like null (some backends report a missing file that way), and an unreachable
+        // backend is never healthy even though its exists() probe also comes back false.
         fun healthy(raw: String?, parsed: Boolean, i: Int): Boolean =
-            if (raw == null) !fs.exists(paths[i]) else parsed
+            if (raw.isNullOrBlank()) reachable && !fs.exists(paths[i]) else parsed
+        val seenHealthy = if (!includeSeen) {
+            true
+        } else if (rawSeen == null) {
+            reachable && !fs.exists(paths[2])
+        } else {
+            seenParsed?.second == true
+        }
         return UiSnapshot(
             config = config ?: BridgeConfig(),
             status = status ?: StatusInfo(),
-            seen = if (includeSeen) rawSeen?.let { parseSeen(it) }.orEmpty() else null,
+            seen = seenParsed?.first.orEmpty().let { if (includeSeen) it else null },
             configHealthy = healthy(rawConfig, config != null, 0),
             statusHealthy = healthy(rawStatus, status != null, 1),
-            seenHealthy = if (includeSeen) rawSeen != null || !fs.exists(paths[2]) else true,
+            seenHealthy = seenHealthy,
         )
     }
 
@@ -193,7 +209,13 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
         runCatching { statusFromJson(JSONObject(raw)) }.getOrNull()
 
     private fun parseSeen(raw: String, limit: Int = Int.MAX_VALUE): List<SeenEntry> =
-        raw.lineSequence().mapNotNull { line ->
+        parseSeenChecked(raw, limit).first
+
+    /** Also reports whether every non-blank line parsed, so the cards tab can warn about gaps. */
+    private fun parseSeenChecked(raw: String, limit: Int = Int.MAX_VALUE): Pair<List<SeenEntry>, Boolean> {
+        var healthy = true
+        val entries = raw.lineSequence().mapNotNull { line ->
+            if (line.isBlank()) return@mapNotNull null
             runCatching {
                 val o = JSONObject(line)
                 SeenEntry(
@@ -202,8 +224,13 @@ class BridgeStore(private val fs: Fs, private val baseDir: String = RootShell.BR
                     context = o.optString("context", "unknown"),
                     seenAt = o.optLong("seenAt"),
                 )
-            }.getOrNull()
+            }.getOrElse {
+                healthy = false
+                null
+            }
         }.toList().takeLast(limit)
+        return entries to healthy
+    }
 
     /** Result of the structural probe, valid for the Wallet build identified by [walletStamp].
      *  An empty [sites] list with a stamp is a negative cache: that build was probed and no site matched. */

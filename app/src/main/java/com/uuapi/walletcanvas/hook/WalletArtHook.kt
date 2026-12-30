@@ -1,7 +1,6 @@
 package com.uuapi.walletcanvas.hook
 
 import com.uuapi.walletcanvas.core.model.HookSignatureSpec
-import com.uuapi.walletcanvas.core.model.StatusInfo
 import androidx.core.net.toUri
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import io.github.libxposed.api.XposedInterface
@@ -17,7 +16,19 @@ object WalletArtHook {
 
     fun install(base: XposedInterface, classLoader: ClassLoader, walletVersion: String) {
         val bridge = BridgeStore(BridgeStore.LocalFs())
-        val wrote = bridge.writeStatus(StatusInfo(state = "loading", walletVersion = walletVersion, lastUpdate = System.currentTimeMillis()))
+        // Merge into the previous status instead of overwriting it: the check / replace counters and
+        // last resolved URL accumulate across Wallet restarts, while site lists describe this run.
+        val wrote = bridge.updateStatus {
+            it.copy(
+                state = "loading",
+                walletVersion = walletVersion,
+                hookSites = 0,
+                replaceSites = 0,
+                message = "",
+                autoSites = emptyList(),
+                lastUpdate = System.currentTimeMillis(),
+            )
+        }
         android.util.Log.i("WalletCanvas", "install start, status written=$wrote, version=$walletVersion")
         val responder = ArtworkResponder(bridge)
 

@@ -1746,8 +1746,11 @@ private fun decodeDominantColor(path: String): Int {
         val sum = pr + pg + pb
         if (sum in 90..660) { r += pr; g += pg; b += pb; n++ }
     }
-    if (n == 0L) return 0
-    val color = android.graphics.Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
+    val color = if (n == 0L) {
+        0
+    } else {
+        android.graphics.Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
+    }
     if (small !== bitmap) small.recycle()
     bitmap.recycle()
     return color

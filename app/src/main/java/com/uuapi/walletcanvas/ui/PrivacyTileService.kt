@@ -23,10 +23,9 @@ class PrivacyTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         executor.execute {
-            val privacy = runCatching {
-                BridgeStore(BridgeStore.RootFs()).readConfig().globalMode == "privacy"
-            }.getOrDefault(false)
-            render(privacy)
+            // readConfigOrNull distinguishes "config unreadable" from "privacy off".
+            val config = runCatching { BridgeStore(BridgeStore.RootFs()).readConfigOrNull() }.getOrNull()
+            if (config == null) renderUnavailable() else render(config.globalMode == "privacy")
         }
     }
 
@@ -52,6 +51,15 @@ class PrivacyTileService : TileService() {
             val tile = qsTile ?: return@post
             tile.state = if (privacy) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
             tile.label = getString(if (privacy) R.string.tile_privacy_on else R.string.tile_privacy_off)
+            tile.updateTile()
+        }
+    }
+
+    private fun renderUnavailable() {
+        mainHandler.post {
+            val tile = qsTile ?: return@post
+            tile.state = Tile.STATE_UNAVAILABLE
+            tile.label = getString(R.string.tile_privacy_failed)
             tile.updateTile()
         }
     }

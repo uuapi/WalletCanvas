@@ -220,6 +220,48 @@ class BridgeStoreTest {
         assertTrue(fresh.seenHealthy)
     }
 
+    @Test fun ui_snapshot_treats_empty_strings_for_missing_files_as_a_healthy_first_run() {
+        val local = BridgeStore.LocalFs()
+        val emptyForMissing = object : BridgeStore.Fs by local {
+            override fun readText(path: String): String? = local.readText(path) ?: ""
+            override fun readTexts(paths: List<String>): List<String?>? = paths.map { readText(it) }
+        }
+        val fresh = BridgeStore(emptyForMissing, tmp.newFolder("empty-first-run").absolutePath)
+        val snapshot = fresh.readUiSnapshot(includeSeen = true)
+        assertTrue(snapshot.configHealthy)
+        assertTrue(snapshot.statusHealthy)
+        assertTrue(snapshot.seenHealthy)
+        assertEquals(BridgeConfig(), snapshot.config)
+        assertEquals(StatusInfo(), snapshot.status)
+        assertEquals(emptyList<SeenEntry>(), snapshot.seen)
+    }
+
+    @Test fun ui_snapshot_treats_an_unreachable_backend_as_unhealthy() {
+        val local = BridgeStore.LocalFs()
+        val unreachable = object : BridgeStore.Fs by local {
+            override fun isReachable(): Boolean = false
+            override fun readText(path: String): String? = null
+            override fun readTexts(paths: List<String>): List<String?>? = null
+            override fun exists(path: String): Boolean = false
+        }
+        val snapshot = BridgeStore(unreachable, tmp.newFolder("unreachable").absolutePath).readUiSnapshot(includeSeen = true)
+        assertFalse(snapshot.configHealthy)
+        assertFalse(snapshot.statusHealthy)
+        assertFalse(snapshot.seenHealthy)
+    }
+
+    @Test fun ui_snapshot_marks_seen_unhealthy_when_any_line_is_malformed() {
+        bridge.writeConfig(sampleConfig())
+        bridge.writeStatus(StatusInfo(state = "active"))
+        bridge.appendSeen(SeenEntry("https://example.com/1.png", "sha-1", "observe", 1L))
+        File(dir, "seen.json").appendText("not json\n")
+        val snapshot = bridge.readUiSnapshot(includeSeen = true)
+        assertTrue(snapshot.configHealthy)
+        assertTrue(snapshot.statusHealthy)
+        assertFalse(snapshot.seenHealthy)
+        assertEquals(listOf("sha-1"), snapshot.seen?.map { it.sha256 })
+    }
+
     @Test fun compact_seen_rewrites_to_the_newest_entries_once_over_twice_keep() {
         for (i in 1..25) bridge.appendSeen(SeenEntry("https://example.com/$i.png", "sha-$i", "observe", i.toLong()))
         bridge.compactSeen(keep = 10)

@@ -35,6 +35,10 @@ class ArtworkResponder(private val bridge: BridgeStore) {
     private var hitCount = 0
     private var lastResolve = ""
     private var lastFlushAt = 0L
+    /** Portion of the local counters already added to status.json; only advanced after a successful write. */
+    private var flushedResolve = 0
+    private var flushedHit = 0
+    private var batteryWarnedAt = 0L
 
     /**
      * Single background writer for seen.json. Appends happen on Wallet's Uri.parse / image-loading
@@ -147,16 +151,59 @@ class ArtworkResponder(private val bridge: BridgeStore) {
         return picked.takeIf { config.designs.containsKey(it) }
     }
 
+    /**
+     * Battery directories under sysfs: every power_supply entry whose type is Battery, followed by
+     * the common names as a fallback for devices that do not expose a readable type file.
+     */
+    private val batteryDirs: List<File> by lazy {
+        val root = File("/sys/class/power_supply")
+        val typed = runCatching {
+            root.listFiles().orEmpty().filter { dir ->
+                dir.isDirectory && runCatching {
+                    File(dir, "type").readText().trim().equals("Battery", ignoreCase = true)
+                }.getOrDefault(false)
+            }
+        }.getOrDefault(emptyList())
+        val common = listOf("battery", "Battery", "BAT0", "BAT1", "bms").map { File(root, it) }.filter { it.isDirectory }
+        (typed + common).distinctBy { it.absolutePath }
+    }
+
+    /** Reads a battery attribute from the first directory that has a non-empty value. */
+    private fun readBattery(name: String): String? {
+        for (dir in batteryDirs) {
+            val text = runCatching { File(dir, name).readText().trim() }.getOrNull()
+            if (!text.isNullOrEmpty()) return text
+        }
+        return null
+    }
+
+    private fun warnBatteryUnavailable(what: String) {
+        val now = System.currentTimeMillis()
+        if (now - batteryWarnedAt < BATTERY_WARN_INTERVAL_MS) return
+        batteryWarnedAt = now
+        android.util.Log.w("WalletCanvas", "battery $what unreadable under /sys/class/power_supply; rule treated as not matching")
+    }
+
     /** Reads sysfs battery status (world-readable, no permission needed inside Wallet process). */
-    private fun isCharging(): Boolean = runCatching {
-        val status = File("/sys/class/power_supply/battery/status").readText().trim()
-        status.equals("Charging", ignoreCase = true) || status.equals("Full", ignoreCase = true)
-    }.getOrDefault(false)
+    private fun isCharging(): Boolean {
+        val status = readBattery("status")
+        if (status == null) {
+            warnBatteryUnavailable("status")
+            return false
+        }
+        return status.equals("Charging", ignoreCase = true) || status.equals("Full", ignoreCase = true)
+    }
 
     /** Battery percentage 0..100, or -1 when unreadable. */
-    private fun batteryLevel(): Int = runCatching {
-        File("/sys/class/power_supply/battery/capacity").readText().trim().toIntOrNull() ?: -1
-    }.getOrDefault(-1)
+    private fun batteryLevel(): Int {
+        val raw = readBattery("capacity")
+        val level = raw?.toIntOrNull()?.takeIf { it in 0..100 }
+        if (level == null) {
+            warnBatteryUnavailable("capacity")
+            return -1
+        }
+        return level
+    }
 
     private fun isNightMode(): Boolean {
         val mode = runCatching {
@@ -241,12 +288,28 @@ class ArtworkResponder(private val bridge: BridgeStore) {
         val hits: Int
         val last: String
         synchronized(counterLock) {
-            resolves = resolveCount
-            hits = hitCount
+            resolves = resolveCount - flushedResolve
+            hits = hitCount - flushedHit
             last = lastResolve
         }
-        runCatching {
-            bridge.updateStatus { it.copy(resolveCount = resolves, hitCount = hits, lastResolve = last) }
+        if (resolves <= 0 && hits <= 0) return
+        // Add the delta to whatever status.json already holds: counters written by a previous
+        // Wallet process (or the install step) must not be overwritten with this process's totals.
+        val written = runCatching {
+            bridge.updateStatus {
+                it.copy(
+                    resolveCount = it.resolveCount + resolves,
+                    hitCount = it.hitCount + hits,
+                    lastResolve = if (hits > 0 && last.isNotEmpty()) last else it.lastResolve,
+                )
+            }
+        }.getOrDefault(false)
+        // Only advance the flushed baseline after a successful write so a failed flush is retried.
+        if (written) {
+            synchronized(counterLock) {
+                flushedResolve += resolves
+                flushedHit += hits
+            }
         }
     }
 
@@ -294,6 +357,7 @@ class ArtworkResponder(private val bridge: BridgeStore) {
         const val SEEN_COMPACT_INTERVAL = 64
         const val STATUS_FLUSH_INTERVAL = 16
         const val STATUS_FLUSH_MIN_MS = 3000L
+        const val BATTERY_WARN_INTERVAL_MS = 10 * 60 * 1000L
         const val LOW_BATTERY_THRESHOLD = 20
     }
 }

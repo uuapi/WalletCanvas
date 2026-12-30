@@ -88,10 +88,10 @@ class ArtworkCoordinator(
         val next = config.copy(cards = config.cards + (cardKey to nextDesign))
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入卡面配置失败")
         healLocked(next)
-        autoBackup(next)
+        val backedUp = autoBackup(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.APPLY, "已套用设计「${spec.name}」", "卡片 $cardKey · $slot")
-        ApplyResult(true, "已套用，重新打开 Wallet 后生效", nextDesign.revision)
+        ApplyResult(true, "已套用，重新打开 Wallet 后生效${backupNote(backedUp)}", nextDesign.revision)
     }
 
     /** Reverts the card to the previous slot mapping recorded in [CardDesign.history]. */
@@ -110,9 +110,10 @@ class ArtworkCoordinator(
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入卡面配置失败")
         // The restored design's artwork may have been pruned after it was replaced; republish.
         healLocked(next)
+        val backedUp = autoBackup(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.RESTORE, "已回退到上一个设计", cardKey)
-        ApplyResult(true, "已回退，重新打开 Wallet 后生效")
+        ApplyResult(true, "已回退，重新打开 Wallet 后生效${backupNote(backedUp)}")
     }
 
     /** Sets a free-form label on a card mapping (used for search and grouping). */
@@ -169,9 +170,11 @@ class ArtworkCoordinator(
         val next = ensured.second.copy(rules = rules)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
         if (enabled) publishIfMissing(ensured.first)
+        val backedUp = autoBackup(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, if (enabled) "已开启充电中换肤" else "已关闭充电中换肤")
-        ApplyResult(true, if (enabled) "已开启充电中换肤，重新打开 Wallet 后生效" else "已关闭充电中换肤，重新打开 Wallet 后生效")
+        val message = if (enabled) "已开启充电中换肤，重新打开 Wallet 后生效" else "已关闭充电中换肤，重新打开 Wallet 后生效"
+        ApplyResult(true, message + backupNote(backedUp))
     }
 
     /** Enables the `low_battery` rule: below 20% battery, cards use the built-in carbon design. */
@@ -183,9 +186,11 @@ class ArtworkCoordinator(
         val next = ensured.second.copy(rules = rules)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
         if (enabled) publishIfMissing(ensured.first)
+        val backedUp = autoBackup(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, if (enabled) "已开启低电量换肤" else "已关闭低电量换肤")
-        ApplyResult(true, if (enabled) "已开启低电量换肤，重新打开 Wallet 后生效" else "已关闭低电量换肤，重新打开 Wallet 后生效")
+        val message = if (enabled) "已开启低电量换肤，重新打开 Wallet 后生效" else "已关闭低电量换肤，重新打开 Wallet 后生效"
+        ApplyResult(true, message + backupNote(backedUp))
     }
 
     /** Renames a saved design. */
@@ -199,29 +204,36 @@ class ArtworkCoordinator(
         ApplyResult(true, "已重命名为「$trimmed」")
     }
 
-    /** Deletes a design and strips it from every card mapping. */
+    /**
+     * Deletes a design and strips it from every card mapping, rule, rotation list and history
+     * entry. Deleting the auto-skin fallback also turns auto-skinning off so it cannot dangle.
+     */
     fun deleteDesign(designId: String): ApplyResult = synchronized(lock) {
         val config = bridge.readConfigOrNull() ?: return configUnreadable
         if (!config.designs.containsKey(designId)) return ApplyResult(false, "找不到设计")
-        val updatedCards = config.cards.mapValues { (_, card) ->
-            card.copy(
-                listDesignId = card.listDesignId?.takeIf { it != designId },
-                tapDesignId = card.tapDesignId?.takeIf { it != designId },
-                rotateDesignIds = card.rotateDesignIds.filter { it != designId },
-                history = card.history.map { entry ->
-                    val parts = entry.split('|', limit = 2)
-                    val list = parts.getOrNull(0)?.takeIf { it.isNotBlank() && it != designId }.orEmpty()
-                    val tap = parts.getOrNull(1)?.takeIf { it.isNotBlank() && it != designId }.orEmpty()
-                    "$list|$tap"
-                },
-            )
-        }
-        val next = config.copy(designs = config.designs - designId, cards = updatedCards)
+        val updatedCards = stripDesignFromCards(config.cards, designId)
+        // Rules that only pointed at the deleted design would silently do nothing while their
+        // switches still looked enabled; drop them (or trim them) together with the design.
+        val updatedRules = stripDesignFromRules(config.rules, designId)
+        val removedRules = config.rules.size - updatedRules.size
+        val fallbackDisabled = designId == BUILTIN_FALLBACK_ID && config.autoSkinNewCards
+        val next = config.copy(
+            designs = config.designs - designId,
+            cards = updatedCards,
+            rules = updatedRules,
+            autoSkinNewCards = if (fallbackDisabled) false else config.autoSkinNewCards,
+        )
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
         healLocked(next)
+        val backedUp = autoBackup(next)
+        if (fallbackDisabled) state.autoSkinNewCards = false
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, "已删除设计", designId)
-        ApplyResult(true, "已删除设计并解除对应卡面的套用")
+        val extras = buildString {
+            if (removedRules > 0) append("，并停用 $removedRules 条相关规则")
+            if (fallbackDisabled) append("，已同时关闭新卡自动换肤")
+        }
+        ApplyResult(true, "已删除设计并解除对应卡面的套用$extras${backupNote(backedUp)}")
     }
 
     /** Serialises selected (or all) designs as a portable design pack; empty when config is unreadable. */
@@ -273,22 +285,28 @@ class ArtworkCoordinator(
         return parts.getOrNull(0)?.ifBlank { null } to parts.getOrNull(1)?.ifBlank { null }
     }
 
-    private fun autoBackup(config: BridgeConfig) {
-        runCatching {
-            if (state.autoBackupEnabled) {
-                state.writeBackup(BridgeStore.configToJson(config).toString(2))
-            }
-        }
+    /** Returns false only when auto backup is enabled and the snapshot could not be written. */
+    private fun autoBackup(config: BridgeConfig): Boolean {
+        if (!state.autoBackupEnabled) return true
+        val ok = runCatching {
+            state.writeBackup(BridgeStore.configToJson(config).toString(2))
+        }.getOrDefault(false)
+        if (!ok) state.addEvent(TimelineKind.STATUS, "自动备份失败", "配置已保存，但未能写入下载目录备份")
+        return ok
     }
+
+    private fun backupNote(backedUp: Boolean): String =
+        if (backedUp) "" else "；但自动备份失败，请检查存储空间"
 
     fun restore(cardKey: String): ApplyResult = synchronized(lock) {
         val config = bridge.readConfigOrNull() ?: return configUnreadable
         val next = config.copy(cards = config.cards - cardKey)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入卡面配置失败")
         healLocked(next)
+        val backedUp = autoBackup(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.RESTORE, "已还原卡片原图", cardKey)
-        ApplyResult(true, "已还原原图")
+        ApplyResult(true, "已还原原图${backupNote(backedUp)}")
     }
 
     /**
@@ -306,11 +324,12 @@ class ArtworkCoordinator(
         )
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
         healLocked(next)
+        val backedUp = autoBackup(next)
         state.privacyMode = false
         state.autoSkinNewCards = false
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.RESTORE, "已还原全部原图")
-        ApplyResult(true, "已还原全部原图")
+        ApplyResult(true, "已还原全部原图${backupNote(backedUp)}")
     }
 
     fun setGlobalMode(mode: String): ApplyResult = synchronized(lock) {
@@ -389,12 +408,14 @@ class ArtworkCoordinator(
             return ApplyResult(false, "写入配置失败，请检查 root 权限")
         }
         healLocked(next)
+        val backedUp = autoBackup(next)
         RootShell.forceStopWallet()
         state.addEvent(
             TimelineKind.STATUS,
             if (enabled) "已开启深色自动换肤" else "已关闭深色自动换肤",
         )
-        ApplyResult(true, if (enabled) "已开启，重新打开 Wallet 后生效" else "已关闭，重新打开 Wallet 后生效")
+        val message = if (enabled) "已开启，重新打开 Wallet 后生效" else "已关闭，重新打开 Wallet 后生效"
+        ApplyResult(true, message + backupNote(backedUp))
     }
 
     /**
@@ -486,7 +507,7 @@ class ArtworkCoordinator(
         // Artwork files are not part of the backup: republish whatever the imported config needs,
         // otherwise mappings/rules silently fall back to the original card art.
         val (_, repaired) = healLocked(next)
-        autoBackup(next)
+        val backedUp = autoBackup(next)
         state.autoSkinNewCards = next.autoSkinNewCards
         state.privacyMode = next.globalMode == "privacy"
         RootShell.forceStopWallet()
@@ -496,7 +517,7 @@ class ArtworkCoordinator(
             "已导入配置备份",
             "卡片 ${next.cards.size} · 设计 ${next.designs.size}$repairedText",
         )
-        ApplyResult(true, "已导入：卡片 ${next.cards.size} · 设计 ${next.designs.size}$repairedText")
+        ApplyResult(true, "已导入：卡片 ${next.cards.size} · 设计 ${next.designs.size}$repairedText${backupNote(backedUp)}")
     }
 
     /**
@@ -521,10 +542,12 @@ class ArtworkCoordinator(
         val next = nextConfig.copy(rules = rules)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
         if (enabled) publishIfMissing(theme.first)
+        val backedUp = autoBackup(next)
         RootShell.forceStopWallet()
         val label = if (weekendOnly) "周末定时换肤（22:00–07:00）" else "定时换肤（22:00–07:00）"
         state.addEvent(TimelineKind.STATUS, if (enabled) "已开启$label" else "已关闭$label")
-        ApplyResult(true, if (enabled) "已开启$label，重新打开 Wallet 后生效" else "已关闭$label，重新打开 Wallet 后生效")
+        val message = if (enabled) "已开启$label，重新打开 Wallet 后生效" else "已关闭$label，重新打开 Wallet 后生效"
+        ApplyResult(true, message + backupNote(backedUp))
     }
 
     /**
@@ -547,9 +570,11 @@ class ArtworkCoordinator(
         val next = config.copy(rules = rules)
         if (!bridge.writeConfig(next)) return ApplyResult(false, "写入配置失败，请检查 root 权限")
         if (enabled) themes.forEach { id -> next.designs[id]?.let { publishIfMissing(it) } }
+        val backedUp = autoBackup(next)
         RootShell.forceStopWallet()
         state.addEvent(TimelineKind.STATUS, if (enabled) "已开启每日轮换" else "已关闭每日轮换")
-        ApplyResult(true, if (enabled) "已开启每日轮换，重新打开 Wallet 后生效" else "已关闭每日轮换，重新打开 Wallet 后生效")
+        val message = if (enabled) "已开启每日轮换，重新打开 Wallet 后生效" else "已关闭每日轮换，重新打开 Wallet 后生效"
+        ApplyResult(true, message + backupNote(backedUp))
     }
 
     private fun ensureBuiltinDesign(

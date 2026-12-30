@@ -39,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -52,6 +53,7 @@ import com.uuapi.apkuikit.RowDivider
 import com.uuapi.apkuikit.SectionHeader
 import com.uuapi.apkuikit.SettingsActionRow
 import com.uuapi.apkuikit.SettingsSwitchRow
+import com.uuapi.apkuikit.StyleButton
 import com.uuapi.apkuikit.StyleIcon
 import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.apkuikit.motionDuration
@@ -81,11 +83,16 @@ private val PRIVACY_COLORS = listOf(
     0xFF4C0519.toInt() to "酒红",
 )
 
-private data class SettingsSnapshot(val config: BridgeConfig, val status: StatusInfo)
+private data class SettingsSnapshot(
+    val config: BridgeConfig,
+    val status: StatusInfo,
+    val configOk: Boolean,
+    val statusOk: Boolean,
+)
 
 private fun loadSettingsSnapshot(bridge: BridgeStore): SettingsSnapshot {
     val snapshot = bridge.readUiSnapshot(includeSeen = false)
-    return SettingsSnapshot(snapshot.config, snapshot.status)
+    return SettingsSnapshot(snapshot.config, snapshot.status, snapshot.configHealthy, snapshot.statusHealthy)
 }
 
 fun LazyListScope.SettingsScreen(
@@ -129,10 +136,14 @@ fun LazyListScope.SettingsScreen(
         val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             if (uri != null) {
                 runAction {
-                    val current = snapshot?.config ?: BridgeConfig()
+                    // Re-read instead of trusting the snapshot: never export an empty fallback
+                    // when the config file itself is unreadable.
+                    val current = bridge.readConfigOrNull()
+                        ?: return@runAction ApplyResult(false, "读取配置失败，未导出任何内容")
                     val json = BridgeStore.configToJson(current).toString(2)
                     val ok = runCatching {
                         context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                            ?: return@runCatching false
                         true
                     }.getOrDefault(false)
                     ApplyResult(ok, if (ok) "备份文件已导出" else "导出失败")
@@ -156,15 +167,19 @@ fun LazyListScope.SettingsScreen(
         Spacer(Modifier.height(12.dp))
 
         val snap = snapshot
-        val config = snap?.config ?: BridgeConfig()
-        val status = snap?.status ?: StatusInfo()
+        val configOk = snap?.configOk == true
+        val statusOk = snap?.statusOk == true
+        val config = snap?.takeIf { it.configOk }?.config ?: BridgeConfig()
+        val status = snap?.takeIf { it.statusOk }?.status ?: StatusInfo()
 
-        val statusTag = when (status.state) {
-            "active" -> if (status.replaceSites > 0) "模块已激活" to StatusLevel.OK else "卡面入口未就绪" to StatusLevel.WARN
-            "observing" -> "正在定位卡面入口" to StatusLevel.INFO
-            "unconfigured" -> "等待自动适配卡面入口" to StatusLevel.INFO
-            "loading" -> "正在准备卡面入口" to StatusLevel.INFO
-            "failed" -> "卡面入口适配失败" to StatusLevel.WARN
+        val statusTag = when {
+            snap != null && !statusOk -> "读取模块状态失败" to StatusLevel.WARN
+            status.state == "active" ->
+                if (status.replaceSites > 0) "模块已激活" to StatusLevel.OK else "卡面入口未就绪" to StatusLevel.WARN
+            status.state == "observing" -> "正在定位卡面入口" to StatusLevel.INFO
+            status.state == "unconfigured" -> "等待自动适配卡面入口" to StatusLevel.INFO
+            status.state == "loading" -> "正在准备卡面入口" to StatusLevel.INFO
+            status.state == "failed" -> "卡面入口适配失败" to StatusLevel.WARN
             else -> "等待模块状态" to StatusLevel.WARN
         }
         WcHero(
@@ -174,6 +189,39 @@ fun LazyListScope.SettingsScreen(
             level = statusTag.second,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
+        if (snap != null && !snap.configOk) {
+            Spacer(Modifier.height(12.dp))
+            GroupCard(Modifier.padding(horizontal = 16.dp)) {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(14.dp)) {
+                    ApkUiKitText("读取卡面配置失败", role = ApkUiTextRole.ActionLabel)
+                    Spacer(Modifier.height(2.dp))
+                    ApkUiKitText(
+                        "下面的开关、数量与颜色可能不是最新状态；已有配置没有被改动，请检查 root 权限后重试",
+                        role = ApkUiTextRole.Note,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    StyleButton(
+                        text = "重新读取",
+                        icon = R.drawable.ic_ui_refresh,
+                        onClick = onRefresh,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+        if (snap != null && !snap.statusOk) {
+            Spacer(Modifier.height(12.dp))
+            GroupCard(Modifier.padding(horizontal = 16.dp)) {
+                GroupBlockColumn(Modifier.fillMaxWidth().padding(14.dp)) {
+                    ApkUiKitText("读取模块状态失败", role = ApkUiTextRole.ActionLabel)
+                    Spacer(Modifier.height(2.dp))
+                    ApkUiKitText(
+                        "顶部模块状态可能不是最新状态，请检查 root 权限后重试",
+                        role = ApkUiTextRole.Note,
+                    )
+                }
+            }
+        }
 
         SectionHeader("外观")
         GroupCard {
@@ -191,6 +239,7 @@ fun LazyListScope.SettingsScreen(
                 title = "自动适配卡面入口",
                 summary = "按当前 Wallet 版本自动适配卡面入口，通常保持开启即可",
                 checked = config.autoImageLoaderHook,
+                enabled = configOk,
             ) { enabled ->
                 runAction { coordinator.setAutoImageLoaderHook(enabled) }
             }
@@ -200,6 +249,7 @@ fun LazyListScope.SettingsScreen(
                 title = "隐私素卡模式",
                 summary = "全局切换为无徽标、无卡名的统一卡面",
                 checked = config.globalMode == "privacy",
+                enabled = configOk,
             ) { enabled ->
                 runAction { coordinator.setGlobalMode(if (enabled) "privacy" else "normal") }
             }
@@ -209,6 +259,7 @@ fun LazyListScope.SettingsScreen(
                 title = "新卡自动换肤",
                 summary = "未单独设置的新卡自动套用内置默认设计（渐变）",
                 checked = config.autoSkinNewCards,
+                enabled = configOk,
             ) { enabled ->
                 runAction { coordinator.setAutoSkinNewCards(enabled) }
             }
@@ -226,7 +277,7 @@ fun LazyListScope.SettingsScreen(
             SettingsSwitchRow(
                 icon = R.drawable.ic_ui_download,
                 title = "自动本地备份",
-                summary = "每次换肤或导入后自动备份配置到 Downloads/WalletCanvas/backups（保留最近 10 份）",
+                summary = "每次换肤、还原或改规则后自动备份配置到 Downloads/WalletCanvas/backups（保留最近 10 份）",
                 checked = autoBackupEnabled,
             ) {
                 autoBackupEnabled = it
@@ -240,6 +291,7 @@ fun LazyListScope.SettingsScreen(
                 title = "深色自动换肤",
                 summary = "系统夜间模式时全部卡片切换为内置 Carbon 设计",
                 checked = config.rules.any { it.trigger == "dark_mode" && it.enabled },
+                enabled = configOk,
             ) { enabled ->
                 runAction { coordinator.setDarkModeRule(enabled) }
             }
@@ -249,6 +301,7 @@ fun LazyListScope.SettingsScreen(
                 title = "定时换肤（每天 22:00–07:00）",
                 summary = "夜间时段自动使用 Carbon 设计，白天按原设置显示",
                 checked = config.rules.any { it.trigger == "schedule" && it.enabled },
+                enabled = configOk,
             ) { enabled ->
                 runAction { coordinator.setScheduleRule(enabled, weekendOnly = false) }
             }
@@ -258,6 +311,7 @@ fun LazyListScope.SettingsScreen(
                 title = "周末定时换肤（周六日 22:00–07:00）",
                 summary = "仅在周六、周日夜间时段使用 Carbon 设计",
                 checked = config.rules.any { it.trigger == "schedule_weekend" && it.enabled },
+                enabled = configOk,
             ) { enabled ->
                 runAction { coordinator.setScheduleRule(enabled, weekendOnly = true) }
             }
@@ -267,6 +321,7 @@ fun LazyListScope.SettingsScreen(
                 title = "每日轮换",
                 summary = "按日期在 10 套内置设计之间轮换（同一卡当天固定）",
                 checked = config.rules.any { it.trigger == "daily_rotate" && it.enabled },
+                enabled = configOk,
             ) { enabled ->
                 runAction { coordinator.setDailyRotateRule(enabled) }
             }
@@ -276,6 +331,7 @@ fun LazyListScope.SettingsScreen(
                 title = "充电中换肤（棱镜）",
                 summary = "充电或已充满时自动使用棱镜设计",
                 checked = config.rules.any { it.trigger == "charging" && it.enabled },
+                enabled = configOk,
             ) { enabled ->
                 runAction { coordinator.setChargingRule(enabled) }
             }
@@ -285,6 +341,7 @@ fun LazyListScope.SettingsScreen(
                 title = "低电量换肤（<20% → 碳纤）",
                 summary = "电量低于 20% 时使用碳纤设计",
                 checked = config.rules.any { it.trigger == "low_battery" && it.enabled },
+                enabled = configOk,
             ) { enabled ->
                 runAction { coordinator.setLowBatteryRule(enabled) }
             }
@@ -326,7 +383,8 @@ fun LazyListScope.SettingsScreen(
                 ApkUiKitText("隐私素卡颜色", role = ApkUiTextRole.ActionLabel)
                 Spacer(Modifier.height(2.dp))
                 ApkUiKitText(
-                    "当前 #%06X · 作用于隐私素卡模式与单卡隐藏".format(currentColor and 0xFFFFFF),
+                    if (configOk) "当前 #%06X · 作用于隐私素卡模式与单卡隐藏".format(currentColor and 0xFFFFFF)
+                    else "暂时无法读取当前颜色；读取配置后可重新选择",
                     role = ApkUiTextRole.Note,
                 )
                 Spacer(Modifier.height(10.dp))
@@ -335,7 +393,8 @@ fun LazyListScope.SettingsScreen(
                         PrivacyColorSwatch(
                             color = color,
                             label = label,
-                            selected = currentColor == color,
+                            selected = configOk && currentColor == color,
+                            enabled = configOk,
                             onClick = { runAction { coordinator.setPrivacyColor(color) } },
                             modifier = Modifier.weight(1f),
                         )
@@ -347,7 +406,7 @@ fun LazyListScope.SettingsScreen(
         GroupCard {
             SettingsActionRow(
                 icon = R.drawable.ic_ui_palette,
-                title = "设计管理（${config.designs.size} 个设计）",
+                title = if (snap != null && !snap.configOk) "设计管理（读取失败）" else "设计管理（${config.designs.size} 个设计）",
                 summary = "查看引用数、预览、重命名、删除，导出 / 导入设计包",
                 onClick = { showDesignManager = true },
             )
@@ -372,7 +431,9 @@ fun LazyListScope.SettingsScreen(
                 summary = "把当前配置快照记录到时间线，便于回看",
                 onClick = {
                     runAction {
-                        val json = BridgeStore.configToJson(config).toString(2)
+                        val current = bridge.readConfigOrNull()
+                            ?: return@runAction ApplyResult(false, "读取配置失败，操作未执行")
+                        val json = BridgeStore.configToJson(current).toString(2)
                         // Store the snapshot itself (bounded so SharedPreferences stays small) rather
                         // than just its byte count, as the action title promises.
                         val detail = if (json.length > SNAPSHOT_LIMIT) {
@@ -450,6 +511,7 @@ private fun PrivacyColorSwatch(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = motionEnabled()
@@ -482,7 +544,13 @@ private fun PrivacyColorSwatch(
     )
     FColumn(
         modifier.clip(RoundedCornerShape(14.dp))
-            .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                onClick = onClick,
+            )
+            .alpha(if (enabled) 1f else 0.45f)
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

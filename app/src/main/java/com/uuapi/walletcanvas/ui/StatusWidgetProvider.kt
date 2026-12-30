@@ -27,20 +27,26 @@ class StatusWidgetProvider : AppWidgetProvider() {
                 val config = snapshot.config
                 val status = snapshot.status
                 val privacy = config.globalMode == "privacy"
-                val text = buildString {
-                    append(
-                        when (status.state) {
-                            "active" ->
-                                if (status.replaceSites > 0) "卡面替换生效中"
-                                else "正在准备卡面入口"
-                            "observing" -> "等待打开 Google Wallet"
-                            "unconfigured" -> "打开 Google Wallet 后自动适配"
-                            "loading" -> "正在准备卡面入口"
-                            "failed" -> "卡面入口适配失败"
-                            else -> "等待打开 Google Wallet"
-                        },
-                    )
-                    if (privacy) append(" · 隐私素卡已开启")
+                // Never present a failed read as "still waiting for Wallet" or "privacy off".
+                val text = when {
+                    !snapshot.configHealthy && !snapshot.statusHealthy -> "读取配置与状态失败"
+                    !snapshot.configHealthy -> "读取卡面配置失败"
+                    !snapshot.statusHealthy -> "读取模块状态失败"
+                    else -> buildString {
+                        append(
+                            when (status.state) {
+                                "active" ->
+                                    if (status.replaceSites > 0) "卡面替换生效中"
+                                    else "正在准备卡面入口"
+                                "observing" -> "等待打开 Google Wallet"
+                                "unconfigured" -> "打开 Google Wallet 后自动适配"
+                                "loading" -> "正在准备卡面入口"
+                                "failed" -> "卡面入口适配失败"
+                                else -> "等待打开 Google Wallet"
+                            },
+                        )
+                        if (privacy) append(" · 隐私素卡已开启")
+                    }
                 }
                 appWidgetIds.forEach { id -> updateWidget(context, appWidgetManager, id, text) }
             } finally {
@@ -59,12 +65,18 @@ class StatusWidgetProvider : AppWidgetProvider() {
                 val coordinator = ArtworkCoordinator(bridge, StateStore(context))
                 // Unreadable config: skip the tap instead of guessing the current mode.
                 val mode = bridge.readConfigOrNull()
-                if (mode != null) {
+                val manager = AppWidgetManager.getInstance(context)
+                val ids = manager.getAppWidgetIds(ComponentName(context, StatusWidgetProvider::class.java))
+                if (mode == null) {
+                    ids.forEach { id -> updateWidget(context, manager, id, "读取卡面配置失败") }
+                } else {
                     val next = if (mode.globalMode == "privacy") "normal" else "privacy"
-                    coordinator.setGlobalMode(next)
-                    val manager = AppWidgetManager.getInstance(context)
-                    val ids = manager.getAppWidgetIds(ComponentName(context, StatusWidgetProvider::class.java))
-                    val text = (if (next == "privacy") "隐私素卡已开启" else "隐私素卡已关闭")
+                    val result = coordinator.setGlobalMode(next)
+                    val text = when {
+                        !result.ok -> "切换失败，请检查 root 权限"
+                        next == "privacy" -> "隐私素卡已开启"
+                        else -> "隐私素卡已关闭"
+                    }
                     ids.forEach { id -> updateWidget(context, manager, id, text) }
                 }
             } finally {

@@ -32,7 +32,7 @@ class StateStore(context: Context) {
         get() = prefs.getString("active_wallet_version", null)
         set(value) = prefs.edit { putString("active_wallet_version", value) }
 
-    /** When enabled, each successful apply / import writes a config snapshot under Downloads. */
+    /** When enabled, successful config changes (apply, restore, rollback, rules, import) write a snapshot under Downloads. */
     var autoBackupEnabled: Boolean
         get() = prefs.getBoolean("auto_backup", true)
         set(value) = prefs.edit { putBoolean("auto_backup", value) }
@@ -113,7 +113,19 @@ class StateStore(context: Context) {
             put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/WalletCanvas/backups")
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
-        resolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+        val stream = resolver.openOutputStream(uri)
+        if (stream == null) {
+            // A half-created MediaStore row would show up as an empty backup in Downloads.
+            runCatching { resolver.delete(uri, null, null) }
+            return false
+        }
+        val written = runCatching {
+            stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+        }.isSuccess
+        if (!written) {
+            runCatching { resolver.delete(uri, null, null) }
+            return false
+        }
         pruneBackups(resolver)
         true
     }.getOrDefault(false)

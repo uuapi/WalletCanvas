@@ -34,12 +34,15 @@ import com.uuapi.apkuikit.ToastHostState
 import com.uuapi.walletcanvas.R
 import com.uuapi.walletcanvas.core.artwork.DesignCatalog
 import com.uuapi.walletcanvas.core.model.ApplyResult
+import com.uuapi.walletcanvas.core.model.BridgeConfig
 import com.uuapi.walletcanvas.core.model.DesignSpec
 import com.uuapi.walletcanvas.core.state.ArtworkCoordinator
 import com.uuapi.walletcanvas.core.state.BridgeStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private data class DesignManagerData(val config: BridgeConfig, val configHealthy: Boolean)
 
 /**
  * Design asset manager: list saved designs with usage counts, rename, delete, and export /
@@ -54,7 +57,9 @@ fun DesignManagerScreen(
     onRefresh: () -> Unit,
 ) {
     var reload by remember { mutableIntStateOf(0) }
-    val configState by rememberLoaded(reload) { bridge.readUiSnapshot(includeSeen = false).config }
+    val configState by rememberLoaded(reload) {
+        bridge.readUiSnapshot(includeSeen = false).let { DesignManagerData(it.config, it.configHealthy) }
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
@@ -84,7 +89,8 @@ fun DesignManagerScreen(
                 val json = coordinator.exportDesignPack()
                 if (json.isEmpty()) return@runAction ApplyResult(false, "读取配置失败，未导出任何内容")
                 val ok = runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    val stream = context.contentResolver.openOutputStream(uri) ?: return@runCatching false
+                    stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
                     true
                 }.getOrDefault(false)
                 ApplyResult(ok, if (ok) "设计包已导出" else "导出失败")
@@ -103,26 +109,36 @@ fun DesignManagerScreen(
         }
     }
 
-    val config = configState
+    val data = configState
+    val configFailed = data != null && !data.configHealthy
+    val config = data?.takeIf { it.configHealthy }?.config
     StyleBottomSheet(title = "设计管理", onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth()) {
             WcHero(
-                eyebrow = "设计资产",
-                headline = if (config == null) "正在读取设计库…" else "共 ${config.designs.size} 个已保存设计",
-                message = "设计包只包含设计参数，不含照片与原卡面；导入时重名设计会自动加后缀。",
-                level = com.uuapi.apkuikit.theme.StatusLevel.INFO,
+                eyebrow = if (configFailed) "读取失败" else "设计资产",
+                headline = when {
+                    configFailed -> "读取设计列表失败"
+                    config == null -> "正在读取设计库…"
+                    else -> "共 ${config.designs.size} 个已保存设计"
+                },
+                message = if (configFailed) "暂时读不到已保存的设计，请检查 root 权限后重试；已有配置没有被改动"
+                else "设计包只包含设计参数，不含照片与原卡面；导入时重名设计会自动加后缀。",
+                level = if (configFailed) com.uuapi.apkuikit.theme.StatusLevel.WARN
+                else com.uuapi.apkuikit.theme.StatusLevel.INFO,
             )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 StyleButton(
                     text = "导出设计包",
                     icon = R.drawable.ic_ui_download,
+                    enabled = config != null,
                     onClick = { exportLauncher.launch("walletcanvas-designs.json") },
                     modifier = Modifier.weight(1f),
                 )
                 StyleButton(
                     text = "导入设计包",
                     icon = R.drawable.ic_ui_add,
+                    enabled = config != null,
                     onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
                     modifier = Modifier.weight(1f),
                 )
@@ -138,7 +154,25 @@ fun DesignManagerScreen(
             }
             Spacer(Modifier.height(14.dp))
 
-            if (config == null) {
+            if (configFailed) {
+                WcPanel {
+                    Column(Modifier.fillMaxWidth()) {
+                        ApkUiKitText("读取设计列表失败", role = ApkUiTextRole.ActionLabel)
+                        Spacer(Modifier.height(2.dp))
+                        ApkUiKitText(
+                            "暂时读不到已保存的设计；已有配置没有被改动，请检查 root 权限后重试",
+                            role = ApkUiTextRole.Note,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        StyleButton(
+                            text = "重新读取",
+                            icon = R.drawable.ic_ui_refresh,
+                            onClick = { reload++ },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            } else if (config == null) {
                 ApkUiKitText("正在读取设计列表…", role = ApkUiTextRole.Note)
             } else if (config.designs.isEmpty()) {
                 WcPanel {
