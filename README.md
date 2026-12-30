@@ -270,7 +270,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 ### 批量套用与还原
 
-- **批量套用内置设计**：先在面板选择槽位与模板，再对 `seen.json` 去重后的全部卡片逐张执行 `apply()`；
+- **批量套用内置设计**：先在面板选择槽位与模板，再对已识别记录去重后的全部卡片执行一次 `applyBatch()`：按不同输出摘要发布卡面图片，一次性写入配置，只触发一次自动备份、只重启一次 Wallet，并往时间线写入一条汇总事件（不再逐张 `apply()` 产生 N 份自动备份、N 次重启与 N 条事件）；
 - **单卡还原**：「卡片」列表中「还原」会移除该卡的 `cards` 映射并重启 Wallet；
 - **还原全部原图**：「设置 → 数据」清空全部 `cards` 映射并把 `globalMode` 复位为 `normal`，设计定义保留以便重新启用。
 
@@ -437,8 +437,8 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 - **版本历史与回退**：每次 `apply()` 把之前的槽位映射编码为 `"listId|tapId"` 追加到 `CardDesign.history`（最多 5 条）；卡片行出现「回退」按钮，调用 `coordinator.rollback()` 恢复上一版映射并重启 Wallet；
 - **卡片标签**：卡片底部面板可给映射卡片设置标签（最多 16 字，写入 `CardDesign.tag`），列表摘要显示 `#标签`，搜索框同时匹配标签；
-- **批量套用升级**：点击「批量套用内置设计」先弹出面板选择槽位（列表 / 刷卡 / 两者）与 10 套模板之一，确认后对全部已识别卡片执行 `apply()`；
-- **自动本地备份**：`StateStore.writeBackup()` 通过 MediaStore 把配置快照写入 `Download/WalletCanvas/backups/walletcanvas-backup-<ts>.json`，保留最近 10 份；默认开启，可在设置 → 自动化关闭。套用、回退、单卡还原、还原全部原图、删除设计、深色 / 定时 / 周末定时 / 每日轮换 / 充电中 / 低电量规则开关与导入备份成功后触发（全局模式、保存或重命名设计、卡片标签 / 隐藏 / 轮换与隐私色设置不触发）；写入失败时会删除未写完的备份条目、在时间线记录「自动备份失败」，并在对应操作提示后追加「但自动备份失败，请检查存储空间」；未开启备份不算失败。
+- **批量套用升级**：点击「批量套用内置设计」先弹出面板选择槽位（列表 / 刷卡 / 两者）与 10 套模板之一，确认后由 `coordinator.applyBatch()` 一次性应用到全部已识别卡片：只写一次配置、只自动备份一次、只重启一次 Wallet，时间线记一条「已批量套用设计」汇总事件；纯函数 `mergeBatchCards()` 负责逐卡更新槽位、追加历史、保留标签 / 隐藏 / 轮换并递增版本号，空键与重复键会被忽略；
+- **自动本地备份**：`StateStore.writeBackup()` 通过 MediaStore 把配置快照写入 `Download/WalletCanvas/backups/walletcanvas-backup-<ts>.json`，保留最近 10 份；默认开启，可在设置 → 自动化关闭。套用、批量套用、回退、单卡还原、还原全部原图、删除设计、深色 / 定时 / 周末定时 / 每日轮换 / 充电中 / 低电量规则开关与导入备份成功后触发（全局模式、保存或重命名设计、卡片标签 / 隐藏 / 轮换与隐私色设置不触发）；写入失败时会删除未写完的备份条目、在时间线记录「自动备份失败」，并在对应操作提示后追加「但自动备份失败，请检查存储空间」；未开启备份不算失败。
 
 ### 设计管理页与设计包
 
@@ -522,7 +522,7 @@ Jetpack Compose + **ApkUiKit 0.12.1** 打底，四个底栏页签：**状态 / �
 
 | 项 | 现状 |
 |---|---|
-| 单元测试 | 9 个 JVM 测试类共 **72 个用例**（`OriginalArt` 的原卡面下载依赖真实网络与 Android `BitmapFactory`，未纳入 JVM 单测）：`ArtworkKeysTest`（13，摘要 / 规范化 / 自动位点签名去重 / `artworkHash`）、`CardLibraryTest`（3）、`AutoHookSitesTest`（3，位点签名去重）、`BadgeRegionMathTest`（8，徽标框选几何）、`StickerCatalogTest`（2）、`ArtworkResponderTest`（15，槽位与回退、规范化键与旧原始键映射、accent 哈希、禁用 / 隐藏卡、全局模式、自动套肤范围、轮换与规则、无 PNG / 非 http 放行、`observe` 记录范围、`auto` 位点只处理已映射或卡面图床地址）、`BridgeStoreTest`（20，配置与状态的序列化往返、界面快照批读与回退、配置读取失败与文件缺失的区分、界面快照对不可解析文件打标、空首启与后端不可达的区分、识别记录坏行判定、seen 压缩与 limit、探测缓存往返 / 负缓存 / 旧版本拒绝、PNG URI 缓存失效）、`DesignCleanupTest`（5，删除设计后清理卡片槽位 / 轮换 / 历史与规则）、`CardsMappingKeyTest`（3，规范化键优先、旧原始键回退与未映射卡回退）；JVM 单测启用 `returnDefaultValues` 并使用真实 `org.json` 依赖 |
+| 单元测试 | 10 个 JVM 测试类共 **78 个用例**（`OriginalArt` 的原卡面下载依赖真实网络与 Android `BitmapFactory`，未纳入 JVM 单测）：`ArtworkKeysTest`（13，摘要 / 规范化 / 自动位点签名去重 / `artworkHash`）、`CardLibraryTest`（3）、`AutoHookSitesTest`（3，位点签名去重）、`BadgeRegionMathTest`（8，徽标框选几何）、`StickerCatalogTest`（2）、`ArtworkResponderTest`（15，槽位与回退、规范化键与旧原始键映射、accent 哈希、禁用 / 隐藏卡、全局模式、自动套肤范围、轮换与规则、无 PNG / 非 http 放行、`observe` 记录范围、`auto` 位点只处理已映射或卡面图床地址）、`BridgeStoreTest`（20，配置与状态的序列化往返、界面快照批读与回退、配置读取失败与文件缺失的区分、界面快照对不可解析文件打标、空首启与后端不可达的区分、识别记录坏行判定、seen 压缩与 limit、探测缓存往返 / 负缓存 / 旧版本拒绝、PNG URI 缓存失效）、`DesignCleanupTest`（5，删除设计后清理卡片槽位 / 轮换 / 历史与规则）、`CardsMappingKeyTest`（3，规范化键优先、旧原始键回退与未映射卡回退）、`BatchApplyTest`（6，批量套用键去重、新卡写入、旧字段保留、历史截断、槽位变体与空键忽略）；JVM 单测启用 `returnDefaultValues` 并使用真实 `org.json` 依赖 |
 | 静态检查 | CI 运行 `lintDebug`，当前 **0 error / 0 warning**（仅 `ActivityThread` 反射与 Wallet 私有目录绝对路径两处按设计所需，用定向 `@SuppressLint` 标注） |
 | 体积 | R8 + `shrinkResources` + `-repackageclasses` 后 Release APK 约 **2.6 MB**（未签名；0.1.25 为 5.38 MB）。体积控制：`localeFilters` 只保留 `zh-rCN` / `en` 语言资源，`packaging` 压缩 dex 与原生库（`useLegacyPackaging`，安装时由系统解压一次，安装后占用略增）并排除第三方 LICENSE / NOTICE 文本；keep 规则只保留 `XposedMain`、`libxposed.**`、`hook.**` |
 | 产物断言 | CI 在签名前校验 APK 含 `META-INF/xposed/{java_init.list,module.prop,scope.list}` 且 dex 中存在 `com/uuapi/walletcanvas/XposedMain`，防止 R8 裁剪导致「装上但没有任何 Hook」 |
@@ -722,6 +722,7 @@ adb shell su -c 'ls -l /data/data/com.google.android.apps.walletnfcrel/files/wal
 - [x] **0.1.28**：编辑器与列表筛选补齐（图层列表按叠放顺序显示最上层在前，选中图层可上移 / 下移 / 复制并撤销；图层颜色新增「自定义」色盘，一次调色记一步撤销；选中图层后可在预览图上直接拖动；设计管理新增按名称 / 模板 / id 搜索与无结果清零；卡片页新增按卡类型筛选并接入「清除筛选条件」）
 - [x] **0.1.29**：健壮性修复（配置文件存在但读不到 / 解析失败时所有写操作拒绝执行并提示，不再用空配置覆盖已有数据；读取失败不再被 Hook 缓存成空配置；`auto` / `observe` 位点只对已映射或卡面图床地址生效，图标与插画不再被全局模式或场景规则替换；卡片页与状态页在读不到配置时给出明确提示并保留旧数据；状态读取失败不写入趋势采样；编辑器提取主色先降采样、原卡面下载经临时文件原子落盘并带下载序号守卫与复用、开关计入撤销；卡名与渐变两个色盘计入撤销、拖动时延后重合成；粘贴配方完整重置编辑器状态；新增 4 个单测，共 61 个）
 - [x] **0.1.30**：健壮性与细节修复（回归修复：界面快照区分空首启与后端不可达，识别记录坏行不再被当作空记录；删除设计同时清理槽位 / 轮换 / 历史与相关规则，删除自动套肤内置设计时关闭该开关；自动备份扩展到回退 / 还原 / 删除设计 / 场景规则 / 导入并如实提示失败；卡片页与 OneShot 兼容旧版本按原始 URL 摘要保存的映射；设置页、状态页、设计管理、OneShot、桌面小组件与快捷设置磁贴在读取失败时给出明确提示并禁用不安全操作；检查 / 替换次数跨 Wallet 重启累计；电池目录按类型识别并回退常见路径；新增 11 个单测，共 72 个）
+- [x] **0.1.31**：批量套用改为单次写入（新增 `ArtworkCoordinator.applyBatch()` 与纯函数 `mergeBatchCards()`：N 张卡只发布一次图片、写一次配置、备份一次、重启一次 Wallet、记一条汇总事件，不再把旧自动备份挤出保留窗口；新增 6 个单测，共 78 个）
 - [ ] **M2**：中英双语界面（文案抽取到 `strings.xml` + `values-en`）
 - [ ] **M3**：差异化能力（F1–F9 / U1–U6）：品牌基因保留换肤增强、场景化自动换肤扩展、相似卡防混淆增强
 

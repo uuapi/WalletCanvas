@@ -821,12 +821,8 @@ internal fun CardsOverlays(ui: CardsUi) {
                         ui.showBatch = false
                         ui.runAction {
                             val designId = ui.coordinator.ensureBuiltinTemplate(templateId)
-                            var ok = 0
-                            entries.forEach { entry ->
-                                val key = snap?.let { it.mappingKeyFor(entry) } ?: entry.sha256
-                                if (ui.coordinator.apply(key, designId, slot = chosenSlot).ok) ok++
-                            }
-                            ApplyResult(ok > 0, if (ok > 0) "已批量套用 ${DesignCatalog.label(templateId)} · $ok 张" else "没有可套用的卡片")
+                            val keys = entries.map { entry -> snap?.mappingKeyFor(entry) ?: entry.sha256 }
+                            ui.coordinator.applyBatch(keys, designId, slot = chosenSlot)
                         }
                     },
                 )

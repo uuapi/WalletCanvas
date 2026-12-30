@@ -94,6 +94,34 @@ class ArtworkCoordinator(
         ApplyResult(true, "已套用，重新打开 Wallet 后生效${backupNote(backedUp)}", nextDesign.revision)
     }
 
+    /**
+     * Applies [designId] to every card in [cardKeys] in one pass: publishes the artwork once per
+     * distinct output hash, writes the config once, triggers one auto backup, restarts Wallet
+     * once and records one summary event. Applying to N cards therefore no longer creates N
+     * backups (which would push older backups out of the keep window) or N Wallet restarts.
+     */
+    fun applyBatch(cardKeys: List<String>, designId: String, slot: String = "list"): ApplyResult = synchronized(lock) {
+        val keys = batchCardKeys(cardKeys)
+        if (keys.isEmpty()) return ApplyResult(false, "没有可套用的卡片")
+        val config = bridge.readConfigOrNull() ?: return configUnreadable
+        val spec = config.designs[designId] ?: return ApplyResult(false, "找不到设计 $designId")
+        val published = mutableSetOf<String>()
+        for (key in keys) {
+            val hash = ArtworkKeys.artworkHash(spec.id, spec.updatedAt, key, spec.accentFromCard)
+            if (!published.add(hash)) continue
+            if (!publishArtwork(spec, key)) {
+                return ApplyResult(false, "写入卡面图片失败，请检查 root 权限")
+            }
+        }
+        val next = config.copy(cards = mergeBatchCards(config.cards, keys, designId, slot))
+        if (!bridge.writeConfig(next)) return ApplyResult(false, "写入卡面配置失败")
+        healLocked(next)
+        val backedUp = autoBackup(next)
+        RootShell.forceStopWallet()
+        state.addEvent(TimelineKind.APPLY, "已批量套用设计「${spec.name}」", "${keys.size} 张卡片 · $slot")
+        ApplyResult(true, "已批量套用 ${keys.size} 张，重新打开 Wallet 后生效${backupNote(backedUp)}")
+    }
+
     /** Reverts the card to the previous slot mapping recorded in [CardDesign.history]. */
     fun rollback(cardKey: String): ApplyResult = synchronized(lock) {
         val config = bridge.readConfigOrNull() ?: return configUnreadable
